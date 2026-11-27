@@ -1,0 +1,14 @@
+{
+  "name": "scriptvoice",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SCRIPTVOICE — écriture de scénarios de skits par improvisation vocale (local-first, gratuit)",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test tests/"
+  },
+  "devDependencies": {
+    "jspdf": "4.2.1"
+  }
+}

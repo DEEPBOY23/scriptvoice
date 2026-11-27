@@ -1,0 +1,11 @@
+# Jamais publié : jeton, clés, certificats, données locales
+server/data/
+server/models/
+server/.venv/
+*.pem
+*.crt
+*.key
+node_modules/
+app-next/
+ETAPE.md
+.DS_Store

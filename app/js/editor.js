@@ -1,0 +1,239 @@
+// Éditeur de scénario par blocs : un champ par élément, mise en forme automatique.
+import { h, icon, toast, setCharColor } from './ui.js';
+import { TYPES, TYPE_LABELS, TYPE_SHORT, el, displayText, findCharacterByName, addCharacter, norm, formatSceneHeading } from './model.js';
+
+const NEXT = { scene: 'action', action: 'action', character: 'dialogue', paren: 'dialogue', dialogue: 'character', transition: 'scene' };
+const CYCLE = ['action', 'character', 'paren', 'dialogue', 'transition', 'scene'];
+const PLACEHOLDER = { scene: 'INT. LIEU — JOUR', action: 'Action…', character: 'PERSONNAGE', paren: '(indication)', dialogue: 'Réplique…', transition: 'COUPE FRANCHE :' };
+
+export function createEditor({ getProject, change, onFlag, onFocusType }) {
+  const root = h('div.script', { role: 'textbox', 'aria-label': 'Scénario', 'aria-multiline': 'true' });
+  let focusedId = null;
+  let ac = null; // autocomplétion
+  const P = () => getProject();
+
+  function fieldValue(e) {
+    const p = P();
+    if (e.type === 'character') return e.charId || e.ext ? displayText(p, e) : (e.text || '');
+    if (e.type === 'paren') return e.text ? displayText(p, e) : '';
+    return e.text || '';
+  }
+
+  function autosize(ta) { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; }
+
+  function row(e) {
+    const flags = (e.flags || []).filter(f => !f.resolved);
+    const ta = h('textarea.fld', { rows: 1, spellcheck: e.type === 'action' || e.type === 'dialogue', lang: 'fr', placeholder: PLACEHOLDER[e.type], 'aria-label': TYPE_LABELS[e.type], autocapitalize: e.type === 'character' || e.type === 'scene' || e.type === 'transition' ? 'characters' : 'sentences' });
+    ta.value = fieldValue(e);
+    ta.addEventListener('focus', () => { focusedId = e.id; root.querySelectorAll('.row.focus').forEach(r => r.classList.remove('focus')); r.classList.add('focus'); onFocusType?.(e.type); });
+    ta.addEventListener('blur', () => { setTimeout(() => { if (document.activeElement !== ta) { commitField(e, ta); closeAc(); } }, 120); });
+    ta.addEventListener('input', () => onInput(e, ta));
+    ta.addEventListener('keydown', (ev) => onKey(ev, e, ta));
+    const r = h('div.row', { class: `t-${e.type}${e.pending ? ' pending' : ''}${flags.length ? ' flagged' : ''}`, 'data-id': e.id },
+      h('span.tlabel', { 'aria-hidden': 'true' }, TYPE_SHORT[e.type]),
+      ta,
+      flags.length ? h('button.flagbtn', { title: flags.map(f => f.msg).join('\n'), 'aria-label': 'Passage à vérifier', onclick: () => onFlag?.(e.id) }, icon('flag', 14)) : null,
+      e.pending ? h('span.pendacts', {},
+        h('button.mini.ok', { title: 'Accepter la suggestion', 'aria-label': 'Accepter', onclick: () => { e.pending = false; (e.flags || []).forEach(f => f.resolved = true); change({ structural: true }); render(); } }, icon('check', 14)),
+        h('button.mini.no', { title: 'Refuser la suggestion', 'aria-label': 'Refuser', onclick: () => removeEl(e.id, false) }, icon('x', 14))) : null,
+    );
+    if (e.type === 'character') { const c = P().characters.find(c => c.id === e.charId); if (c) setCharColor(r, c.color); }
+    return r;
+  }
+
+  function render() {
+    const p = P();
+    const keepFocus = focusedId && document.activeElement?.closest?.('.script') === root ? { id: focusedId, pos: document.activeElement.selectionStart } : null;
+    root.replaceChildren(...p.elements.map(row));
+    if (!p.elements.length) root.append(h('div.empty-script', {}, h('p', {}, 'Page blanche.'), h('p.muted', {}, 'Tapez pour écrire, ou passez par « Enregistrer » pour improviser à voix haute.'),
+      h('button.btn.primary', { onclick: () => { p.elements.push(el('scene', '')); change({ structural: true }); render(); focus(p.elements[0].id); } }, 'Commencer par une scène')));
+    requestAnimationFrame(() => root.querySelectorAll('textarea').forEach(autosize));
+    if (keepFocus) focus(keepFocus.id, keepFocus.pos);
+  }
+
+  function ta(id) { return root.querySelector(`.row[data-id="${id}"] textarea`); }
+  function focus(id, pos = null) {
+    // synchrone : aucune frappe ne doit se perdre entre « Entrée » et le nouveau champ
+    const t = ta(id); if (!t) return;
+    t.focus({ preventScroll: true });
+    const at = pos == null ? t.value.length : Math.min(pos, t.value.length);
+    try { t.setSelectionRange(at, at); } catch { /* */ }
+    autosize(t);
+    t.closest('.row').scrollIntoView({ block: 'nearest' });
+  }
+
+  function commitField(e, t) {
+    const p = P();
+    const v = t.value;
+    if (e.type === 'character') {
+      const m = v.trim().match(/^(.*?)\s*(?:\(([^)]*)\))?$/);
+      const name = (m?.[1] || '').trim();
+      const ext = (m?.[2] || '').trim();
+      if (!name) { if (e.charId) { e.charId = null; e.ext = ''; change({}); } return; }
+      let c = findCharacterByName(p, name);
+      if (!c) { c = addCharacter(p, name, { provisional: p.nameKind === 'provisoire' }); toast(`Nouveau personnage : ${c.name}`); }
+      if (e.charId !== c.id || (e.ext || '') !== ext) { e.charId = c.id; e.ext = ext; e.text = ''; (e.flags || []).forEach(f => { if (f.kind === 'speaker' || f.kind === 'voice') f.resolved = true; }); change({ structural: true }); }
+      t.value = displayText(p, e);
+      setCharColor(t.closest('.row'), c.color);
+      return;
+    }
+    let val = v;
+    if (e.type === 'paren') val = v.trim().replace(/^\(+/, '').replace(/\)+$/, '');
+    if (e.type === 'scene' && /^(int[ée]rieur|ext[ée]rieur)\b/i.test(val)) { val = formatSceneHeading(val); t.value = val; }
+    if (val !== e.text) { e.text = val; change({}); }
+  }
+
+  function onInput(e, t) {
+    autosize(t);
+    if (e.type === 'character') return showAc(e, t);
+    if (e.type === 'action' && /^(INT|EXT|INT\.\/EXT|I\/E)\.\s/i.test(t.value)) { setType(e.id, 'scene'); return; }
+    if (e.type === 'dialogue' && t.value === '(') { e.text = ''; setType(e.id, 'paren'); return; }
+    if (e.type !== 'character') { const val = e.type === 'paren' ? t.value.replace(/^\(+|\)+$/g, '') : t.value; e.text = val; change({ text: true }); }
+  }
+
+  // --- autocomplétion des personnages
+  function showAc(e, t) {
+    const p = P();
+    const q = norm(t.value.replace(/\(.*$/, ''));
+    const list = p.characters.filter(c => !q || norm(c.name).startsWith(q) || (c.aliases || []).some(a => norm(a).startsWith(q))).slice(0, 6);
+    closeAc();
+    if (!list.length || (list.length === 1 && norm(list[0].name) === q)) return;
+    ac = { e, t, list, sel: 0, box: h('div.ac', { role: 'listbox' }, list.map((c, i) => h('button.ac-item', { role: 'option', class: i === 0 ? 'sel' : '', onmousedown: (ev) => { ev.preventDefault(); pickAc(i); } }, h('i.dot', { style: { background: c.color } }), c.name))) };
+    t.closest('.row').append(ac.box);
+  }
+  function pickAc(i) {
+    if (!ac) return;
+    const { e, t, list } = ac;
+    t.value = list[i].name; closeAc(); commitField(e, t);
+    const idx = P().elements.findIndex(x => x.id === e.id);
+    const nx = P().elements[idx + 1];
+    if (nx && (nx.type === 'dialogue' || nx.type === 'paren')) focus(nx.id, 0); else newAfter(e.id, 'dialogue');
+  }
+  function closeAc() { ac?.box.remove(); ac = null; }
+
+  // --- clavier
+  function onKey(ev, e, t) {
+    const p = P();
+    const idx = p.elements.findIndex(x => x.id === e.id);
+    const mod = ev.metaKey || ev.ctrlKey;
+    if (ac) {
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') { ev.preventDefault(); ac.sel = (ac.sel + (ev.key === 'ArrowDown' ? 1 : ac.list.length - 1)) % ac.list.length; ac.box.querySelectorAll('.ac-item').forEach((b, i) => b.classList.toggle('sel', i === ac.sel)); return; }
+      if (ev.key === 'Enter' || ev.key === 'Tab') { ev.preventDefault(); pickAc(ac.sel); return; }
+      if (ev.key === 'Escape') { closeAc(); return; }
+    }
+    if (mod && /^[1-6]$/.test(ev.key)) { ev.preventDefault(); setType(e.id, ['scene', 'action', 'character', 'paren', 'dialogue', 'transition'][+ev.key - 1]); return; }
+    if (ev.key === 'Tab') {
+      ev.preventDefault();
+      const i = CYCLE.indexOf(e.type);
+      setType(e.id, CYCLE[(i + (ev.shiftKey ? CYCLE.length - 1 : 1)) % CYCLE.length]);
+      return;
+    }
+    if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
+      ev.preventDefault();
+      commitField(e, t);
+      // « LUCAS » tapé dans une action qui correspond à un personnage : devient un nom de personnage
+      if (e.type === 'action' && t.value.trim() && findCharacterByName(p, t.value.trim()) && t.value.trim() === t.value.trim().toUpperCase()) {
+        const c = findCharacterByName(p, t.value.trim());
+        e.type = 'character'; e.charId = c.id; e.text = '';
+        change({ structural: true }); render(); newAfter(e.id, 'dialogue'); return;
+      }
+      if (!t.value.trim() && e.type !== 'scene') { // champ vide : on change de type plutôt que d'empiler des lignes vides
+        setType(e.id, { action: 'character', character: 'action', dialogue: 'action', paren: 'dialogue', transition: 'scene' }[e.type]);
+        return;
+      }
+      const pos = t.selectionStart;
+      if (pos < t.value.length && (e.type === 'action' || e.type === 'dialogue')) {
+        const before = t.value.slice(0, pos).trimEnd(), after = t.value.slice(pos).trimStart();
+        e.text = before;
+        const n = el(e.type, after);
+        p.elements.splice(idx + 1, 0, n);
+        change({ structural: true }); render(); focus(n.id, 0); return;
+      }
+      newAfter(e.id, NEXT[e.type]);
+      return;
+    }
+    if (ev.key === 'Backspace' && t.selectionStart === 0 && t.selectionEnd === 0 && idx > 0) {
+      const prev = p.elements[idx - 1];
+      if (!t.value) { ev.preventDefault(); removeEl(e.id, true); return; }
+      if (prev.type === e.type && (e.type === 'action' || e.type === 'dialogue')) {
+        ev.preventDefault();
+        const at = prev.text.length + 1;
+        prev.text = (prev.text + ' ' + e.text).trim();
+        p.elements.splice(idx, 1);
+        change({ structural: true }); render(); focus(prev.id, at); return;
+      }
+    }
+    if (ev.key === 'ArrowUp' && t.selectionStart === 0 && idx > 0) { ev.preventDefault(); focus(p.elements[idx - 1].id); return; }
+    if (ev.key === 'ArrowDown' && t.selectionStart === t.value.length && idx < p.elements.length - 1) { ev.preventDefault(); focus(p.elements[idx + 1].id, 0); return; }
+  }
+
+  function newAfter(id, type, text = '') {
+    const p = P();
+    const idx = id ? p.elements.findIndex(x => x.id === id) : p.elements.length - 1;
+    const n = el(type, text);
+    p.elements.splice(idx + 1, 0, n);
+    change({ structural: true }); render();
+    focus(n.id, type === 'paren' ? 0 : null);
+    return n;
+  }
+
+  function removeEl(id, focusPrev) {
+    const p = P();
+    const idx = p.elements.findIndex(x => x.id === id);
+    if (idx < 0) return;
+    p.elements.splice(idx, 1);
+    change({ structural: true }); render();
+    if (focusPrev && p.elements[idx - 1]) focus(p.elements[idx - 1].id);
+  }
+
+  function setType(id, type) {
+    const p = P();
+    const e = p.elements.find(x => x.id === id);
+    if (!e || e.type === type) { if (e) focus(id); return; }
+    const t = ta(id);
+    const raw = t ? t.value : fieldValue(e);
+    if (type === 'character') {
+      const c = findCharacterByName(p, raw.trim());
+      e.charId = c?.id || null; e.text = c ? '' : raw.trim(); e.ext = '';
+    } else if (e.type === 'character') {
+      e.text = raw; delete e.charId; delete e.ext;
+    } else if (type === 'paren') e.text = raw.replace(/^\(+|\)+$/g, '');
+    else if (type === 'scene' && /^(int[ée]rieur|ext[ée]rieur)\b/i.test(raw)) e.text = formatSceneHeading(raw);
+    else e.text = e.type === 'paren' ? raw.replace(/^\(+|\)+$/g, '') : raw;
+    e.type = type;
+    change({ structural: true }); render(); focus(id);
+    onFocusType?.(type);
+  }
+
+  // Insère une indication de jeu avant la réplique courante (ou après le personnage).
+  function insertParen(text) {
+    const p = P();
+    let idx = p.elements.findIndex(x => x.id === focusedId);
+    if (idx < 0) return toast('Placez d\'abord le curseur dans une réplique.');
+    const cur = p.elements[idx];
+    if (cur.type === 'paren') { cur.text = text; change({ structural: true }); render(); focus(cur.id); return; }
+    if (cur.type === 'character') idx = idx + 1;
+    else if (cur.type !== 'dialogue') return toast('Une indication de jeu se place dans une réplique.');
+    const n = el('paren', text);
+    p.elements.splice(idx, 0, n);
+    change({ structural: true }); render(); focus(n.id);
+  }
+
+  function addScene() {
+    const p = P();
+    const idx = focusedId ? p.elements.findIndex(x => x.id === focusedId) : p.elements.length - 1;
+    // après la fin de la scène courante
+    let end = idx;
+    while (end + 1 < p.elements.length && p.elements[end + 1].type !== 'scene') end++;
+    const n = el('scene', '');
+    p.elements.splice(end + 1, 0, n);
+    change({ structural: true }); render(); focus(n.id);
+  }
+
+  return {
+    el: root, render, focus, setType: (t) => focusedId ? setType(focusedId, t) : newAfter(null, t), insertParen, addScene, newAfter,
+    get focusedId() { return focusedId; },
+    commitActive() { const t = document.activeElement; if (t?.closest?.('.script') === root) { const e = P().elements.find(x => x.id === focusedId); if (e) commitField(e, t); } },
+    autosizeAll() { root.querySelectorAll('textarea').forEach(autosize); },
+  };
+}

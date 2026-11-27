@@ -1,0 +1,254 @@
+// Modèle de données SCRIPTVOICE — pur JS, sans DOM (testable sous Node).
+
+export const TYPES = ['scene', 'action', 'character', 'paren', 'dialogue', 'transition'];
+export const TYPE_LABELS = {
+  scene: 'En-tête de scène',
+  action: 'Action',
+  character: 'Personnage',
+  paren: 'Indication de jeu',
+  dialogue: 'Dialogue',
+  transition: 'Transition',
+};
+export const TYPE_SHORT = { scene: 'Scène', action: 'Action', character: 'Perso', paren: 'Jeu', dialogue: 'Dialogue', transition: 'Trans.' };
+
+export const DEFAULT_PARENS = ['en colère', 'hésitant', 'à voix basse', 'ironique', 'un temps', 'long silence'];
+
+export const CHAR_COLORS = ['#e0a458', '#7fb3d5', '#c39bd3', '#82c99a', '#e59866', '#f1948a', '#76d7c4', '#d4ac0d'];
+
+export function uid(prefix = '') {
+  const r = (globalThis.crypto && crypto.randomUUID) ? crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+    : Math.random().toString(36).slice(2, 14);
+  return prefix + r;
+}
+
+export function defaultSettings() {
+  return {
+    pauseShort: 1.5,      // s — silence proposé comme « (un temps) »
+    pauseLong: 4.0,       // s — silence proposé comme « (long silence) »
+    silenceDb: -42,       // dBFS — en dessous : silence
+    splitGap: 0.9,        // s — pause entre deux phrases qui peut signaler un changement de rôle
+    paperSize: 'A4',
+    commands: {
+      action: ['action', 'didascalie'],
+      actionEnd: ['fin action', 'fin de l\'action', 'fin didascalie'],
+      scene: ['nouvelle scène', 'scène', 'seine', 'cène'],   // « seine » : erreur fréquente de Whisper
+      paren: ['jeu', 'indication'],
+      transition: ['transition'],
+    },
+    parens: [...DEFAULT_PARENS],
+    lexicon: [],          // mots à bien reconnaître (argot, anglais, noms propres) — donnés à Whisper
+    replacements: [],     // corrections définies par l'auteur : [{ from: 'DNA', to: 'nails' }]
+  };
+}
+
+export function newProject({ title = 'Sans titre', author = '', nameKind = 'provisoire', characters = [] } = {}) {
+  const now = Date.now();
+  const p = {
+    id: uid('p_'),
+    version: 1,
+    title, author, contact: '',
+    nameKind,                      // 'provisoire' | 'définitif' (demandé à la création)
+    createdAt: now, updatedAt: now,
+    characters: [],
+    elements: [],
+    sceneNotes: {},                // { sceneElementId: texte } — notes de réalisation
+    notes: '',                     // notes générales de réalisation
+    recordings: [],
+    settings: defaultSettings(),
+  };
+  for (const c of characters) addCharacter(p, c.name || c, { provisional: c.provisional ?? nameKind === 'provisoire' });
+  return p;
+}
+
+export function addCharacter(p, name, { provisional = false, aliases = [] } = {}) {
+  const clean = String(name).trim();
+  if (!clean) return null;
+  const ex = findCharacterByName(p, clean);
+  if (ex) return ex;
+  const c = { id: uid('c_'), name: clean.toUpperCase(), aliases, provisional, color: CHAR_COLORS[p.characters.length % CHAR_COLORS.length], voice: null };
+  p.characters.push(c);
+  return c;
+}
+
+export function norm(s) {
+  return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9' -]/g, '').trim();
+}
+
+export function findCharacterByName(p, name) {
+  const n = norm(name);
+  return p.characters.find(c => norm(c.name) === n || (c.aliases || []).some(a => norm(a) === n)) || null;
+}
+
+export function charName(p, charId) {
+  const c = p.characters.find(c => c.id === charId);
+  return c ? c.name : '???';
+}
+
+export function el(type, text = '', extra = {}) {
+  return { id: uid('e_'), type, text, ...extra };
+}
+
+// Texte affiché d'un élément (les personnages sont résolus par identifiant => renommage global).
+export function displayText(p, e) {
+  if (e.type === 'character') {
+    const base = e.charId ? charName(p, e.charId) : (e.text || '').toUpperCase();
+    return e.ext ? `${base} (${e.ext})` : base;
+  }
+  if (e.type === 'scene' || e.type === 'transition') return (e.text || '').toUpperCase();
+  if (e.type === 'paren') {
+    const t = (e.text || '').trim().replace(/^\(+|\)+$/g, '');
+    return t ? `(${t})` : '';
+  }
+  return e.text || '';
+}
+
+export function renameCharacter(p, charId, newName) {
+  const c = p.characters.find(c => c.id === charId);
+  if (!c) return;
+  const old = c.name;
+  c.name = String(newName).trim().toUpperCase();
+  if (old && norm(old) !== norm(c.name) && !(c.aliases || []).some(a => norm(a) === norm(old))) {
+    // l'ancien prénom reste reconnu à l'oral (utile si on renomme un prénom provisoire)
+    c.aliases = [...(c.aliases || []), old];
+  }
+  c.provisional = false;
+}
+
+export function scenesOf(p) {
+  const out = [];
+  let cur = null;
+  p.elements.forEach((e, i) => {
+    if (e.type === 'scene') { cur = { id: e.id, heading: displayText(p, e), start: i, end: i }; out.push(cur); }
+    else if (cur) cur.end = i;
+    else { cur = { id: null, heading: '(Avant la première scène)', start: i, end: i }; out.push(cur); }
+  });
+  return out;
+}
+
+// Réordonne : déplace le bloc de la scène `from` à l'index `to` dans la liste des scènes.
+export function moveScene(p, fromIdx, toIdx) {
+  const sc = scenesOf(p);
+  if (fromIdx < 0 || toIdx < 0 || fromIdx >= sc.length || toIdx >= sc.length || fromIdx === toIdx) return;
+  const blocks = sc.map(s => p.elements.slice(s.start, s.end + 1));
+  const [b] = blocks.splice(fromIdx, 1);
+  blocks.splice(toIdx, 0, b);
+  p.elements = blocks.flat();
+}
+
+export function sceneElements(p, sceneId) {
+  const s = scenesOf(p).find(s => s.id === sceneId);
+  return s ? p.elements.slice(s.start, s.end + 1) : [];
+}
+
+// En-tête : « intérieur appartement nuit » -> « INT. APPARTEMENT — NUIT »
+const TIMES = ['jour', 'nuit', 'matin', 'soir', 'aube', 'crépuscule', 'midi', 'continu', 'plus tard', 'même moment', 'après-midi', 'fin de journée'];
+export function formatSceneHeading(raw) {
+  let s = String(raw || '').trim().replace(/[.,;:!?]+$/g, '').replace(/\s+/g, ' ');
+  if (!s) return '';
+  let prefix = '';
+  const m = s.match(/^(int(?:érieur|erieur)?\.?\s*\/?\s*ext(?:érieur|erieur)?\.?|ext(?:érieur|erieur)?\.?\s*\/?\s*int(?:érieur|erieur)?\.?|int(?:érieur|erieur)?\.?|ext(?:érieur|erieur)?\.?|i\/e\.?)(?=\s|$|,|-|—)/i);
+  if (m) {
+    const t = norm(m[1]);
+    prefix = /int.*ext|ext.*int|i\/e/.test(t) ? 'INT./EXT.' : t.startsWith('int') ? 'INT.' : 'EXT.';
+    s = s.slice(m[0].length).replace(/^[\s,.\-—]+/, '');
+  }
+  let time = '';
+  for (const t of TIMES.sort((a, b) => b.length - a.length)) {
+    const re = new RegExp(`(?:^|[\\s,—-])${t.replace(/ /g, '\\s')}$`, 'i');
+    if (re.test(s)) { time = t; s = s.replace(re, '').replace(/[\s,\-—]+$/, ''); break; }
+  }
+  const parts = [prefix, s.toUpperCase()].filter(Boolean).join(' ');
+  return time ? `${parts} — ${time.toUpperCase()}` : parts;
+}
+
+// Durée indicative (secondes) : dialogue ~ 2,6 mots/s, action ~ 1 s par ligne de 60 car., pauses notées.
+export function estimateDuration(p, elements = p.elements) {
+  let s = 0;
+  for (const e of elements) {
+    if (e.pending) continue;
+    const words = (e.text || '').trim().split(/\s+/).filter(Boolean).length;
+    if (e.type === 'dialogue') s += words / 2.6 + 0.4;
+    else if (e.type === 'action') s += Math.max(1, (e.text || '').length / 60) * 1.2;
+    else if (e.type === 'paren') {
+      const t = norm(e.text);
+      if (t.includes('long silence')) s += 4; else if (t.includes('un temps') || t.includes('silence')) s += 1.5;
+    }
+  }
+  return Math.round(s);
+}
+
+export function fmtDuration(sec) {
+  const m = Math.floor(sec / 60), s = sec % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+// Ce qui va dans le PDF / la lecture acteurs : jamais les suggestions non validées.
+export function printableElements(elements) {
+  return elements.filter(e => !e.pending && displayTextNonEmpty(e));
+}
+function displayTextNonEmpty(e) {
+  return e.type === 'character' ? true : (e.text || '').trim().length > 0;
+}
+
+// --- Prises successives -------------------------------------------------------
+// Où insérer une prise : fin du scénario, ou fin d'une scène donnée (les prises s'enchaînent dans l'ordre).
+export function insertionPoint(p, target = { where: 'end' }) {
+  if (!target || target.where === 'end') return p.elements.length;
+  const s = scenesOf(p).find(s => s.id === target.where);
+  return s ? s.end + 1 : p.elements.length;
+}
+// Personnage de la réplique qui se termine juste avant `at` (null si action/scène entre les deux).
+export function speakerBefore(p, at) {
+  let i = at - 1;
+  while (i >= 0 && (p.elements[i].type === 'dialogue' || p.elements[i].type === 'paren')) i--;
+  return i >= 0 && i < at - 1 && p.elements[i].type === 'character' ? p.elements[i].charId : null;
+}
+// Les derniers personnages ayant parlé dans la scène avant `at` (contexte pour l'alternance).
+export function lastSpeakers(p, at, n = 2) {
+  const out = [];
+  for (let i = at - 1; i >= 0 && out.length < n; i--) {
+    const e = p.elements[i];
+    if (e.type === 'scene') break;
+    if (e.type === 'character' && e.charId) out.unshift(e.charId);
+  }
+  return out;
+}
+// Insère les éléments d'une prise. Si la prise commence par le même personnage qui finissait
+// la prise précédente, sa réplique continue (pas de « LUCAS » répété).
+export function insertTake(p, elements, target) {
+  const at = insertionPoint(p, target);
+  let els = elements;
+  if (els[0]?.type === 'character' && els[0].charId && els[0].charId === speakerBefore(p, at) && !(els[0].flags || []).length) els = els.slice(1);
+  p.elements.splice(at, 0, ...els);
+  return { at, elements: els };
+}
+
+// Corrections de l'auteur (« DNA → nails ») : mot entier, sans tenir compte des majuscules.
+export function applyReplacements(text, list = []) {
+  let t = text;
+  for (const r of list) {
+    if (!r?.from?.trim() || r.to == null) continue;
+    const esc = r.from.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    t = t.replace(new RegExp(`(^|[^\\p{L}\\p{N}])${esc}(?=$|[^\\p{L}\\p{N}])`, 'giu'), (m, pre) => pre + r.to);
+  }
+  return t;
+}
+export function parseReplacements(txt) {
+  return String(txt || '').split('\n').map(l => l.split(/\s*(?:→|->|=>|=)\s*/)).filter(x => x.length === 2 && x[0].trim() && x[1].trim()).map(([from, to]) => ({ from: from.trim(), to: to.trim() }));
+}
+
+// --- Couleurs des personnages -------------------------------------------------
+export const COLOR_PRESETS = ['#ffffff', '#f28c28', '#e5484d', '#f5c542', '#4cc38a', '#4ea8de', '#a78bfa', '#ec6cb9', '#9aa0a6', '#1b1b1d'];
+const hexToRgb = (h) => { const m = String(h).replace('#', '').match(/^([0-9a-f]{6}|[0-9a-f]{3})$/i); if (!m) return [128, 128, 128]; let x = m[1]; if (x.length === 3) x = x.split('').map(c => c + c).join(''); return [0, 2, 4].map(i => parseInt(x.slice(i, i + 2), 16)); };
+const rgbToHex = (r) => '#' + r.map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
+const lum = (r) => { const c = r.map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+export const contrast = (a, b) => { const x = lum(hexToRgb(a)), y = lum(hexToRgb(b)); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+// Couleur lisible sur un fond donné : on garde la teinte choisie, on l'assombrit (fond clair)
+// ou l'éclaircit (fond sombre) juste assez. Ex. : un nom blanc devient gris foncé sur papier blanc.
+export function readableOn(hex, bg = '#ffffff', min = 3.2) {
+  let rgb = hexToRgb(hex);
+  const target = lum(hexToRgb(bg)) > 0.5 ? [0, 0, 0] : [255, 255, 255];
+  for (let i = 0; i < 20 && contrast(rgbToHex(rgb), bg) < min; i++) rgb = rgb.map((v, k) => v + (target[k] - v) * 0.15);
+  return rgbToHex(rgb);
+}
+export { hexToRgb };

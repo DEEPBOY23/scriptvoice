@@ -1,0 +1,159 @@
+// Mise en page « scénario de cinéma » : police monospace 12 pt => 10 caractères/pouce, 6 lignes/pouce.
+// Pur JS, sans DOM : sert au PDF et au compte de pages.
+import { displayText, printableElements } from './model.js';
+
+export const PAPER = {
+  Letter: { w: 8.5, h: 11, lines: 54 },     // marges : haut 1", bas 1"
+  A4: { w: 8.27, h: 11.69, lines: 57 },     // marges : haut 1", bas ~1,15"
+};
+export const TOP = 1.0;           // pouces
+export const LINE = 1 / 6;        // 12 pt
+// Positions standard depuis le bord gauche de la page (pouces) et largeur en caractères
+export const GEO = {
+  scene: { x: 1.5, w: 60 },
+  action: { x: 1.5, w: 60 },
+  character: { x: 3.7, w: 33 },
+  paren: { x: 3.1, w: 25 },
+  dialogue: { x: 2.5, w: 35 },
+  transition: { right: 7.5, w: 25 },
+  more: { x: 3.7 },
+};
+const SPACE_BEFORE = { scene: 1, action: 1, character: 1, transition: 1, paren: 0, dialogue: 0 };
+const SUITE = '(SUITE)';
+
+// Espaces insécables de la typographie française pour éviter « ? » seul en début de ligne.
+function frNbsp(s) {
+  return s.replace(/ ([?!:;»%])/g, ' $1').replace(/« /g, '« ');
+}
+
+export function wrap(text, width) {
+  const out = [];
+  for (const para of frNbsp(String(text)).split('\n')) {
+    const words = para.split(/ +/);
+    let line = '';
+    for (let w of words) {
+      while (w.length > width) {               // mot trop long : coupe dure
+        if (line) { out.push(line); line = ''; }
+        out.push(w.slice(0, width)); w = w.slice(width);
+      }
+      if (!line) line = w;
+      else if ((line + ' ' + w).length <= width) line += ' ' + w;
+      else { out.push(line); line = w; }
+    }
+    out.push(line);
+  }
+  return out.map(l => l.replace(/ /g, ' '));
+}
+
+const endsSentence = l => /[.!?…»)]["»]?\s*$/.test(l.trim());
+
+// Construit des unités insécables (ou sécables selon les règles) à partir des éléments.
+function buildUnits(p, elements, opts) {
+  const units = [];
+  let speech = null;
+  let sceneNo = 0;
+  for (const e of elements) {
+    const t = displayText(p, e);
+    if (e.type === 'character') {
+      speech = { kind: 'speech', charId: e.charId, name: t.replace(/\s*\(.*\)$/, ''), lines: [{ type: 'character', text: t, charId: e.charId }], before: 1 };
+      units.push(speech);
+      continue;
+    }
+    if ((e.type === 'dialogue' || e.type === 'paren') && speech) {
+      const g = GEO[e.type];
+      for (const l of wrap(t, g.w)) speech.lines.push({ type: e.type, text: l });
+      continue;
+    }
+    speech = null;
+    if (e.type === 'dialogue' || e.type === 'paren') {     // orphelin : traité comme action
+      units.push({ kind: 'action', lines: wrap(t, 60).map(text => ({ type: 'action', text })), before: 1 });
+      continue;
+    }
+    const type = ['scene', 'action', 'transition'].includes(e.type) ? e.type : 'action';
+    const u = { kind: type, lines: wrap(t, GEO[type].w).map(text => ({ type, text, bold: type === 'scene' && opts.boldHeadings })), before: SPACE_BEFORE[type] };
+    if (type === 'scene') { sceneNo++; u.sceneNo = sceneNo; u.lines[0].sceneNo = opts.sceneNumbers ? sceneNo : null; }
+    units.push(u);
+  }
+  return units;
+}
+
+export function paginate(p, { elements = p.elements, paper = 'A4', sceneNumbers = false, boldHeadings = true, firstPageNumber = 1 } = {}) {
+  const max = PAPER[paper].lines;
+  const units = buildUnits(p, printableElements(elements), { sceneNumbers, boldHeadings });
+  const pages = [];
+  let page = null;
+  const newPage = () => { page = { lines: [] }; pages.push(page); };
+  const used = () => page.lines.length;
+  const push = (line) => page.lines.push(line);
+  const blank = () => push({ type: 'blank', text: '' });
+  newPage();
+
+  const minHead = (u) => !u ? 0 : u.kind === 'speech' ? Math.min(u.lines.length, 3) : Math.min(u.lines.length, 2);
+
+  for (let i = 0; i < units.length; i++) {
+    const u = units[i];
+    let before = used() === 0 ? 0 : u.before;
+    let remaining = max - used();
+    let need = before + u.lines.length;
+
+    // En-tête de scène : jamais seul en bas de page (garde au moins 2 lignes de la suite)
+    if (u.kind === 'scene') {
+      const nxt = units[i + 1];
+      const tail = nxt ? nxt.before + minHead(nxt) : 0;
+      if (need + tail > remaining && used() > 0) { newPage(); before = 0; remaining = max; need = u.lines.length; }
+    }
+    if (need <= remaining) {
+      for (let b = 0; b < before; b++) blank();
+      u.lines.forEach(push);
+      continue;
+    }
+    // Ne tient pas : on essaie de couper proprement
+    const avail = remaining - before;
+    if (u.kind === 'action' && avail >= 2) {
+      let k = -1;
+      for (let c = Math.min(avail, u.lines.length - 2); c >= 2; c--) if (endsSentence(u.lines[c - 1].text)) { k = c; break; }
+      if (k === -1 && u.lines.length > max) k = avail;     // bloc plus long qu'une page
+      if (k > 0) {
+        for (let b = 0; b < before; b++) blank();
+        u.lines.slice(0, k).forEach(push);
+        newPage();
+        units.splice(i + 1, 0, { kind: 'action', lines: u.lines.slice(k), before: 0 });
+        continue;
+      }
+    }
+    if (u.kind === 'speech' && avail - 1 >= 3) {           // -1 pour la ligne (SUITE)
+      let k = -1;
+      const maxK = Math.min(avail - 1, u.lines.length - 2);
+      for (let c = maxK; c >= 3; c--) {
+        const last = u.lines[c - 1], next = u.lines[c];
+        if (last.type === 'dialogue' && next && endsSentence(last.text)) { k = c; break; }
+      }
+      if (k === -1 && u.lines.length > max) {                // réplique gigantesque : coupe à la ligne
+        for (let c = maxK; c >= 3; c--) if (u.lines[c - 1].type === 'dialogue') { k = c; break; }
+      }
+      if (k > 0) {
+        for (let b = 0; b < before; b++) blank();
+        u.lines.slice(0, k).forEach(push);
+        push({ type: 'more', text: SUITE });
+        newPage();
+        units.splice(i + 1, 0, { kind: 'speech', charId: u.charId, name: u.name, lines: [{ type: 'character', text: `${u.name} ${SUITE}`, charId: u.charId }, ...u.lines.slice(k)], before: 0 });
+        continue;
+      }
+    }
+    // Sinon : tout sur la page suivante
+    if (used() > 0) newPage();
+    if (u.lines.length > max) {   // sécurité : découpe brutale
+      for (let s = 0; s < u.lines.length; s += max) { if (s) newPage(); u.lines.slice(s, s + max).forEach(push); }
+    } else u.lines.forEach(push);
+  }
+  if (pages.length && pages[pages.length - 1].lines.length === 0 && pages.length > 1) pages.pop();
+  pages.forEach((pg, i) => { pg.number = firstPageNumber + i; while (pg.lines.length && pg.lines[pg.lines.length - 1].type === 'blank') pg.lines.pop(); });
+  return { pages, paper: PAPER[paper], maxLines: max };
+}
+
+// Position X (pouces) d'une ligne
+export function lineX(line) {
+  if (line.type === 'transition') return GEO.transition.right - line.text.length / 10;
+  if (line.type === 'more') return GEO.more.x;
+  return (GEO[line.type] || GEO.action).x;
+}
