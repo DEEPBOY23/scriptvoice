@@ -12,6 +12,7 @@ import { Recorder, canRecord, recoverOrphans, analyzeBlob, blobDuration, extFor 
 import * as engine from './engine.js';
 import { LiveDictation, liveAvailable } from './livespeech.js';
 import { createWave } from './wave.js';
+import { openPaste } from './pastegame.js';
 
 const app = document.getElementById('app');
 let P = null;                 // projet ouvert
@@ -420,7 +421,8 @@ function renderRecord(c) {
         liveBox),
       h('div.rec-opts', {},
         h('label.fld-l', {}, h('span', {}, 'Insérer dans'), target, heading),
-        h('button.btn', { onclick: () => file.click() }, icon('upload', 16), h('span', {}, mode === 'live' ? 'Importer un fichier audio (transcrit par le PC)' : 'Importer un fichier audio')), file),
+        h('button.btn', { onclick: () => file.click() }, icon('upload', 16), h('span', {}, mode === 'live' ? 'Importer un fichier audio (transcrit par le PC)' : 'Importer un fichier audio')), file,
+        h('button.btn', { onclick: () => pasteText(getTarget()) }, icon('file', 16), h('span', {}, 'Coller un texte (jeu « Qui parle ? »)'))),
       mode === 'live' ? liveCard() : engineCard()),
     h('section.rec-side', {},
       h('h3', {}, 'Prises'),
@@ -435,6 +437,20 @@ function renderRecord(c) {
           h('li', {}, 'Les silences sont mesurés dans l\'audio et proposés, jamais imposés.'))),
       lexiconBox(),
       detectionSettings())));
+}
+
+// « Coller un texte » : jeu « Qui parle ? », puis insertion comme une prise
+function pasteText(target) {
+  openPaste({ getProject: () => P, change, onDone: async (els) => {
+    if (!els.length) return;
+    const t = prepareTarget(target);
+    const { elements: added } = insertTake(P, els, t);
+    change({ structural: true }); await save();
+    toast(`Texte inséré : ${added.filter(e => e.type === 'character').length} répliques.`);
+    readMode = false;
+    if (curTab !== 'write') go(`#/p/${P.id}/write`); else renderTab();
+    setTimeout(() => { if (added[0]) editor.focus(added[0].id, 0); }, 150);
+  } });
 }
 
 // Lexique + corrections : le moyen gratuit le plus efficace d'améliorer la transcription
