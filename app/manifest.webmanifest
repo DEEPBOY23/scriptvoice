@@ -1,7 +1,7 @@
 {
   "name": "SCRIPTVOICE",
   "short_name": "ScriptVoice",
-  "description": "Écrire des scénarios de skits en improvisant à voix haute — local, gratuit, sans compte.",
+  "description": "Écrire des scénarios de skits et courts-métrages — personnages reconnus en couleur. Local, gratuit, sans compte.",
   "lang": "fr",
   "start_url": "./",
   "scope": "./",

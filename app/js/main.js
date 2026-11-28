@@ -1,25 +1,19 @@
 // SCRIPTVOICE — application (PWA, local-first, sans compte).
 import { h, icon, btn, toast, modal, confirmBox, fmtTime, fmtDate, download, slug, setCharColor } from './ui.js';
 import { store, prefs } from './store.js';
-import { newProject, addCharacter, renameCharacter, el, displayText, scenesOf, moveScene, estimateDuration, fmtDuration, uid, norm, TYPE_SHORT, defaultSettings, findCharacterByName, CHAR_COLORS, COLOR_PRESETS, parseReplacements, insertionPoint, lastSpeakers, insertTake, formatSceneHeading as formatSceneHeadingSafe } from './model.js';
+import { newProject, addCharacter, renameCharacter, el, displayText, scenesOf, moveScene, estimateDuration, fmtDuration, uid, norm, TYPE_SHORT, defaultSettings, findCharacterByName, CHAR_COLORS, COLOR_PRESETS, insertTake, formatSceneHeading as formatSceneHeadingSafe } from './model.js';
 import { createEditor } from './editor.js';
 import { createReview, reviewItems } from './review.js';
-import { transcriptToScript } from './parse.js';
-import { whisperPrompt, whisperHotwords } from './prompt.js';
 import { toFountain, fromFountain } from './fountain.js';
 import { paginate } from './paginate.js';
-import { Recorder, canRecord, recoverOrphans, analyzeBlob, blobDuration, extFor } from './audio.js';
-import * as engine from './engine.js';
-import { LiveDictation, liveAvailable } from './livespeech.js';
-import { createWave } from './wave.js';
 import { openPaste } from './pastegame.js';
+import { parseScript, materialize } from './scriptparse.js';
 
 const app = document.getElementById('app');
 let P = null;                 // projet ouvert
 let editor = null, review = null;
 let saveT = null, histT = null;
 let hist = { undo: [], redo: [], last: null };
-let rec = null;               // enregistreur actif
 let fontsB64 = null;
 
 // ---------------------------------------------------------------------------
@@ -106,13 +100,13 @@ async function renderHome() {
   const fill = () => {
     const s = norm(q.value);
     const items = list.filter(p => !s || norm(p.title).includes(s) || p.characters.some(c => norm(c.name).includes(s)) || p.elements.some(e => norm(e.text).includes(s)));
-    grid.replaceChildren(...items.map(card), ...(items.length ? [] : [h('div.lib-empty', {}, list.length ? 'Aucun résultat.' : h('div', {}, h('p.big', {}, 'Aucun scénario pour l\'instant.'), h('p.muted', {}, 'Créez un projet, nommez vos personnages, puis improvisez à voix haute.')))]));
+    grid.replaceChildren(...items.map(card), ...(items.length ? [] : [h('div.lib-empty', {}, list.length ? 'Aucun résultat.' : h('div', {}, h('p.big', {}, 'Aucun scénario pour l\'instant.'), h('p.muted', {}, 'Créez un projet, puis écrivez ou collez votre script : les personnages sont reconnus tout seuls, chacun avec sa couleur.')))]));
   };
   q.addEventListener('input', fill);
   const file = h('input', { type: 'file', accept: '.fountain,.txt,.svproj,.json', hidden: true, onchange: (e) => importFile(e.target.files[0]) });
   app.className = 'app home';
   app.replaceChildren(
-    h('header.topbar', {}, h('div.brand', {}, h('span.logo', { 'aria-hidden': 'true' }), 'SCRIPTVOICE'), h('div.spacer'), engineBadge(), ideaBtn(), h('button.icon-btn', { onclick: openSettings, 'aria-label': 'Réglages', title: 'Réglages' }, icon('gear')), themeBtn()),
+    h('header.topbar', {}, h('div.brand', {}, h('span.logo', { 'aria-hidden': 'true' }), 'SCRIPTVOICE'), h('div.spacer'), h('button.icon-btn', { onclick: openSettings, 'aria-label': 'Réglages', title: 'Réglages' }, icon('gear')), themeBtn()),
     h('main.home-main', {},
       h('div.home-head', {},
         h('h1', {}, 'Scénarios'),
@@ -124,13 +118,12 @@ async function renderHome() {
 
 function card(p) {
   const sc = scenesOf(p).filter(s => s.id).length;
-  const queued = (p.recordings || []).filter(r => ['queued', 'transcribing', 'transcribed'].includes(r.status)).length;
   return h('a.card', { href: `#/p/${p.id}/write` },
     h('div.card-page', { 'aria-hidden': 'true' }, p.elements.slice(0, 7).map(e => h('div', { class: 'mini-' + e.type }, displayText(p, e).slice(0, 40)))),
     h('div.card-body', {},
       h('h3', {}, p.title || 'Sans titre'),
       h('p.muted', {}, [`${sc} scène${sc > 1 ? 's' : ''}`, `${p.characters.length} perso.`, `≈ ${fmtDuration(estimateDuration(p))}`].join(' · ')),
-      h('p.card-foot', {}, h('span.muted', {}, fmtDate(p.updatedAt)), queued ? h('span.pill.warn', {}, `${queued} prise${queued > 1 ? 's' : ''} en attente`) : null)));
+      h('p.card-foot', {}, h('span.muted', {}, fmtDate(p.updatedAt)))));
 }
 
 async function newProjectDialog() {
@@ -144,7 +137,7 @@ async function newProjectDialog() {
       h('div.seg', {},
         h('label', {}, h('input', { type: 'radio', name: 'k', value: 'provisoire', checked: true }), h('span', {}, h('b', {}, 'Provisoires'), h('small', {}, 'ex. « Perso A », à renommer plus tard'))),
         h('label', {}, h('input', { type: 'radio', name: 'k', value: 'définitif' }), h('span', {}, h('b', {}, 'Définitifs'), h('small', {}, 'les vrais prénoms du scénario'))))),
-    h('div.fld-l', {}, h('span', {}, 'Personnages (à annoncer à voix haute avant chaque réplique)'), rows, h('button.btn.ghost', { type: 'button', onclick: () => addRow() }, icon('plus', 16), h('span', {}, 'Ajouter un personnage'))));
+    h('div.fld-l', {}, h('span', {}, 'Personnages (facultatif : ils sont aussi reconnus quand vous collez un script)'), rows, h('button.btn.ghost', { type: 'button', onclick: () => addRow() }, icon('plus', 16), h('span', {}, 'Ajouter un personnage'))));
   const r = await modal('Nouveau projet', body, [{ label: 'Annuler', value: null }, { label: 'Créer', primary: true, collect: d => ({
     title: d.querySelector('[name=t]').value.trim() || 'Sans titre', author: d.querySelector('[name=a]').value.trim(),
     nameKind: d.querySelector('[name=k]:checked').value, chars: [...d.querySelectorAll('[name=c]')].map(i => i.value.trim()).filter(Boolean) }) }]);
@@ -178,70 +171,17 @@ async function importFile(f) {
   } catch (e) { toast('Import impossible : ' + e.message, { kind: 'err', ms: 6000 }); }
 }
 
-// ---------------------------------------------------------------------------
-// Moteur PC : badge d'état honnête
-function engineBadge() {
-  const b = h('button.engine', { onclick: openSettings, title: 'Moteur de transcription' });
-  const upd = (s) => {
-    b.className = 'engine ' + (s.online && s.ready ? 'on' : s.checked ? 'off' : '');
-    b.replaceChildren(h('i.led'), h('span', {}, !s.checked ? 'Moteur PC…' : s.online && s.ready ? 'PC connecté' : s.online ? 'PC : moteur absent' : 'PC hors ligne'));
-  };
-  upd(engine.engineState);
-  const off = engine.onEngine(s => { if (!b.isConnected) return off(); upd(s); });
-  return b;
-}
-
 async function openSettings() {
-  const s = engine.engineState;
-  const url = h('input.inp', { name: 'u', value: engine.serverUrl(), placeholder: 'https://192.168.1.20:8765', autocomplete: 'off', inputmode: 'url' });
-  const tok = h('input.inp', { name: 'k', value: engine.serverToken(), placeholder: 'jeton affiché par le serveur', autocomplete: 'off' });
-  const model = h('select.inp', { name: 'm' }, h('option', { value: '' }, `Modèle par défaut du PC${s.model ? ' (' + s.model + ')' : ''}`), ['small', 'medium', 'large-v3-turbo', 'large-v3'].map(m => h('option', { value: m, selected: prefs.get('model', '') === m }, m)));
   const paper = h('select.inp', { name: 'p' }, ['A4', 'Letter'].map(x => h('option', { value: x, selected: prefs.get('paper', 'A4') === x }, x === 'A4' ? 'A4' : 'US Letter')));
-  const status = h('p.status-line');
-  const show = (st) => status.replaceChildren(h('i.led', { class: st.online && st.ready ? 'on' : 'off' }), h('span', {}, st.online && st.ready ? `Connecté — faster-whisper prêt (modèle par défaut : ${st.model}).` : st.error || 'Non vérifié.'));
-  show(s);
   const body = h('div.form', {},
-    h('h4', {}, 'Moteur de transcription (votre PC)'),
-    h('p.muted.small', {}, 'La transcription tourne sur votre ordinateur avec faster-whisper (gratuit, local). Lancez le serveur, puis ouvrez le lien d\'appairage qu\'il affiche, ou recopiez ici son adresse et son jeton.'),
-    h('label.fld-l', {}, h('span', {}, 'Adresse du serveur'), url),
-    h('label.fld-l', {}, h('span', {}, 'Jeton d\'appairage'), tok),
-    h('label.fld-l', {}, h('span', {}, 'Modèle Whisper'), model),
-    status,
-    h('button.btn', { type: 'button', onclick: async () => { engine.setServer(url.value, tok.value); show(await engine.check()); } }, 'Tester la connexion'),
     h('h4', {}, 'Mise en page'),
     h('label.fld-l', {}, h('span', {}, 'Format de papier par défaut'), paper),
     h('p.muted.small', {}, 'Stockage : ', h('span.storage', {}, '…')));
   navigator.storage?.estimate?.().then(e => { const n = body.querySelector('.storage'); if (n) n.textContent = `${(e.usage / 1e6).toFixed(1)} Mo utilisés sur cet appareil.`; });
-  const r = await modal('Réglages', body, [{ label: 'Fermer', value: null }, { label: 'Enregistrer', primary: true, collect: () => ({ u: url.value, k: tok.value, m: model.value, p: paper.value }) }]);
+  const r = await modal('Réglages', body, [{ label: 'Fermer', value: null }, { label: 'Enregistrer', primary: true, collect: () => ({ p: paper.value }) }]);
   if (!r) return;
-  engine.setServer(r.u, r.k); prefs.set('model', r.m); prefs.set('paper', r.p);
+  prefs.set('paper', r.p);
   toast('Réglages enregistrés.');
-}
-
-// ---------------------------------------------------------------------------
-// « Suggérer une amélioration » : l'idée est enregistrée sur le PC (data/ameliorations.jsonl).
-// PC éteint : elle attend sur l'appareil et part dès qu'il est joignable.
-function ideaBtn() { return h('button.icon-btn', { onclick: ideaDialog, title: 'Suggérer une amélioration', 'aria-label': 'Suggérer une amélioration' }, icon('idea')); }
-async function ideaDialog() {
-  const ta = h('textarea.inp', { name: 'i', rows: 5, placeholder: 'Ex. : quand je vérifie une réplique, j\'aimerais pouvoir…' });
-  const txt = await modal('Suggérer une amélioration', h('div.form', {}, h('p.small.muted', {}, 'Décrivez ce qui vous gêne ou ce que vous aimeriez. L\'écran où vous êtes est joint automatiquement.'), ta),
-    [{ label: 'Annuler', value: null }, { label: 'Envoyer', primary: true, collect: () => ta.value.trim() }]);
-  if (!txt) return;
-  const context = { ecran: P ? `${P.title} › ${curTab}` : 'bibliothèque', version: document.querySelector('script[type=module]')?.src.split('v=')[1] || '', appareil: navigator.userAgent.replace(/^.*?\(([^)]*)\).*$/, '$1') };
-  const pending = prefs.get('pendingIdeas', []);
-  pending.push({ text: txt, context });
-  prefs.set('pendingIdeas', pending);
-  const sent = await flushIdeas();
-  toast(sent ? 'Merci ! Idée enregistrée sur le PC.' : 'Merci ! Idée gardée sur cet appareil : elle partira quand le PC sera joignable.');
-}
-async function flushIdeas() {
-  const pending = prefs.get('pendingIdeas', []);
-  if (!pending.length) return true;
-  if (!engine.engineState.online) return false;
-  const left = [];
-  for (const i of pending) { try { await engine.sendFeedback(i.text, i.context); } catch { left.push(i); } }
-  prefs.set('pendingIdeas', left);
-  return !left.length;
 }
 
 // ---------------------------------------------------------------------------
@@ -249,7 +189,7 @@ async function flushIdeas() {
 const TABS = [
   { id: 'write', label: 'Écrire', icon: 'pen' },
   { id: 'chars', label: 'Personnages', icon: 'users' },
-  { id: 'record', label: 'Enregistrer', icon: 'mic' },
+  { id: 'paste', label: 'Coller', icon: 'file' },
   { id: 'scenes', label: 'Scènes', icon: 'list' },
   { id: 'export', label: 'Export PDF', icon: 'file' },
 ];
@@ -257,15 +197,13 @@ let curTab = 'write';
 
 async function openProject(id, tab) {
   if (!P || P.id !== id) {
-    if (rec) { toast('Un enregistrement est en cours.'); return; }
     const p = await store.getProject(id);
     if (!p) { toast('Projet introuvable.'); return go('#/'); }
     p.settings = { ...defaultSettings(), ...(p.settings || {}), commands: { ...defaultSettings().commands, ...(p.settings?.commands || {}) } };
     P = p;
     hist = { undo: [], redo: [], last: snap() };
-    editor = createEditor({ getProject: () => P, change, onFlag: (id) => review.open(id), onFocusType: markType });
+    editor = createEditor({ getProject: () => P, change, onPasteScript: pasteIntoEditor, onFlag: (id) => review.open(id), onFocusType: markType });
     review = createReview({ getProject: () => P, change: (o) => { change(o); editor.render(); refreshSide(); }, onClose: () => refreshSide(), onGoTo: (eid) => highlightRow(eid) });
-    resumeJobs();
   }
   curTab = TABS.some(t => t.id === tab) ? tab : 'write';
   document.title = `${P.title} — SCRIPTVOICE`;
@@ -277,9 +215,9 @@ async function openProject(id, tab) {
       title, h('span.savestate.muted', {}, 'Enregistré'), h('div.spacer'),
       h('button.icon-btn', { 'data-act': 'undo', onclick: undo, title: 'Annuler (⌘Z)', 'aria-label': 'Annuler' }, icon('undo')),
       h('button.icon-btn', { 'data-act': 'redo', onclick: redo, title: 'Rétablir (⇧⌘Z)', 'aria-label': 'Rétablir' }, icon('redo')),
-      engineBadge(), ideaBtn(), themeBtn()),
-    h('nav.tabs', { 'aria-label': 'Sections du projet' }, TABS.map(t => h('a.tab', { href: `#/p/${P.id}/${t.id}`, class: (t.id === curTab ? 'active ' : '') + (t.id === 'record' ? 'rec-tab' : ''), 'aria-current': t.id === curTab ? 'page' : null },
-      h('span.tab-ic', {}, icon(t.icon, t.id === 'record' ? 24 : 20)), h('span.tab-l', {}, t.label)))),
+      themeBtn()),
+    h('nav.tabs', { 'aria-label': 'Sections du projet' }, TABS.map(t => h('a.tab', { href: `#/p/${P.id}/${t.id}`, class: t.id === curTab ? 'active' : '', 'aria-current': t.id === curTab ? 'page' : null },
+      h('span.tab-ic', {}, icon(t.icon, 20)), h('span.tab-l', {}, t.label)))),
     h('div.body', {}, h('main.content'), review.el));
   updateUndo();
   renderTab();
@@ -288,7 +226,7 @@ async function openProject(id, tab) {
 function renderTab() {
   const c = app.querySelector('.content');
   if (!c) return;
-  ({ write: renderWrite, record: renderRecord, chars: renderChars, scenes: renderScenes, export: renderExport })[curTab](c);
+  ({ write: renderWrite, paste: renderPaste, chars: renderChars, scenes: renderScenes, export: renderExport })[curTab](c);
   review.refresh();
 }
 
@@ -387,65 +325,13 @@ function placeToolbar() {
 
 // ---------------------------------------------------------------------------
 // Onglet Enregistrer
-function renderRecord(c) {
-  const sc = scenesOf(P).filter(s => s.id);
-  const target = h('select.inp', { 'aria-label': 'Où insérer la transcription' },
-    h('option', { value: 'end' }, 'À la fin du scénario'),
-    sc.map((s, i) => h('option', { value: s.id }, `À la fin de la scène ${i + 1} — ${s.heading}`)),
-    h('option', { value: 'new' }, 'Dans une nouvelle scène…'));
-  target.value = prefs.get('target:' + P.id, 'end');
-  if (![...target.options].some(o => o.value === target.value)) target.value = 'end';
-  const heading = h('input.inp', { placeholder: 'INT. APPARTEMENT — NUIT', hidden: target.value !== 'new', 'aria-label': 'En-tête de la nouvelle scène' });
-  target.addEventListener('change', () => { heading.hidden = target.value !== 'new'; prefs.set('target:' + P.id, target.value); });
-  const getTarget = () => ({ where: target.value, heading: heading.value.trim() });
-
-  const mode = liveAvailable() ? prefs.get('engineMode', 'pc') : 'pc';
-  const modeSeg = h('div.seg.small.mode-seg', { role: 'tablist', 'aria-label': 'Moteur de transcription' },
-    h('button', { class: mode === 'pc' ? 'on' : '', disabled: !!rec, onclick: () => { prefs.set('engineMode', 'pc'); renderTab(); } }, 'Whisper sur le PC'),
-    h('button', { class: mode === 'live' ? 'on' : '', disabled: !!rec || !liveAvailable(), title: liveAvailable() ? '' : 'Ce navigateur ne propose pas de dictée', onclick: () => { prefs.set('engineMode', 'live'); renderTab(); } }, 'Dictée du téléphone'));
-  const liveBox = h('div.livebox', { hidden: !(rec && rec.live), 'aria-live': 'polite' });
-  const timer = h('div.rec-time', {}, '0:00');
-  const meter = createWave();
-  const recBtn = h('button.recbtn', { 'aria-label': 'Démarrer l\'enregistrement', onclick: () => rec ? stopRecording() : (mode === 'live' ? startLive(getTarget(), { timer, meter, recBtn, pauseBtn, liveBox }) : startRecording(getTarget(), { timer, meter, recBtn, pauseBtn })) }, h('span.dot'));
-  const pauseBtn = h('button.btn', { hidden: true, onclick: () => { if (!rec) return; if (rec.state === 'paused') { rec.resume(); pauseBtn.lastChild.textContent = 'Pause'; } else { rec.pause(); pauseBtn.lastChild.textContent = 'Reprendre'; } } }, icon('pause', 16), h('span', {}, 'Pause'));
-  const file = h('input', { type: 'file', accept: 'audio/*,video/*,.m4a,.mp3,.wav,.ogg,.webm,.aac,.flac,.mov,.mp4', hidden: true, onchange: (e) => { [...e.target.files].forEach(f => importAudio(f, getTarget())); e.target.value = ''; } });
-  const can = canRecord();
-  const cmds = P.settings.commands;
-  const names = P.characters.map(c => c.name[0] + c.name.slice(1).toLowerCase());
-
-  c.replaceChildren(h('div.rec', {},
-    h('section.rec-main', {},
-      liveAvailable() ? modeSeg : null,
-      h('div.rec-stage', { class: rec ? 'live' : '' }, timer, meter.el, recBtn, h('div.rec-btns', {}, pauseBtn),
-        h('p.rec-hint', {}, mode === 'live' ? (rec ? 'Dictée en cours… le texte apparaît ci-dessous.' : 'Touchez pour improviser. Marquez une courte pause après chaque prénom.') : can ? (rec ? 'Enregistrement… l\'audio est sauvé chaque seconde.' : 'Touchez pour improviser. Annoncez le prénom avant chaque réplique.') : 'Le micro n\'est pas accessible ici (il faut HTTPS ou localhost). Vous pouvez importer un fichier audio.'),
-        liveBox),
-      h('div.rec-opts', {},
-        h('label.fld-l', {}, h('span', {}, 'Insérer dans'), target, heading),
-        h('button.btn', { onclick: () => file.click() }, icon('upload', 16), h('span', {}, mode === 'live' ? 'Importer un fichier audio (transcrit par le PC)' : 'Importer un fichier audio')), file,
-        h('button.btn', { onclick: () => pasteText(getTarget()) }, icon('file', 16), h('span', {}, 'Coller un texte (jeu « Qui parle ? »)'))),
-      mode === 'live' ? liveCard() : engineCard()),
-    h('section.rec-side', {},
-      h('h3', {}, 'Prises'),
-      takesList(),
-      h('details.cheat', { open: !P.recordings?.length }, h('summary', {}, 'Comment dicter'),
-        h('ul', {},
-          h('li', {}, h('b', {}, names.length ? names.slice(0, 2).join('. ') + '.' : 'Lucas.'), ' — annonce le personnage, puis sa réplique.'),
-          h('li', {}, h('b', {}, `${cap(cmds.action[0])}. … ${cap(cmds.actionEnd[0])}.`), ' — description d\'action.'),
-          h('li', {}, h('b', {}, `${cap(cmds.scene[0])}. Intérieur cuisine, nuit.`), ' — nouvel en-tête.'),
-          h('li', {}, h('b', {}, `${cap(cmds.paren[0])}. En colère.`), ' ou ', h('b', {}, 'Un temps.'), ' juste après le prénom — indication de jeu.'),
-          h('li', {}, h('b', {}, `${cap(cmds.transition[0])}. Fondu au noir.`), ' — transition.'),
-          h('li', {}, 'Les silences sont mesurés dans l\'audio et proposés, jamais imposés.'))),
-      lexiconBox(),
-      detectionSettings())));
-}
-
-// « Coller un texte » : jeu « Qui parle ? », puis insertion comme une prise
-function pasteText(target) {
-  openPaste({ getProject: () => P, change, onDone: async (els) => {
+// « Qui parle ? » : attribuer soi-même chaque phrase d'un texte sans noms
+function pasteText(target, text) {
+  openPaste({ getProject: () => P, change, text, onDone: async (els) => {
     if (!els.length) return;
-    const t = prepareTarget(target);
-    const { elements: added } = insertTake(P, els, t);
+    const { elements: added } = insertTake(P, els, target);
     change({ structural: true }); await save();
+    pasteDraft = '';
     toast(`Texte inséré : ${added.filter(e => e.type === 'character').length} répliques.`);
     readMode = false;
     if (curTab !== 'write') go(`#/p/${P.id}/write`); else renderTab();
@@ -453,360 +339,101 @@ function pasteText(target) {
   } });
 }
 
-// Lexique + corrections : le moyen gratuit le plus efficace d'améliorer la transcription
-function lexiconBox() {
-  const s = P.settings;
-  return h('details.cheat', { open: !(s.lexicon || []).length }, h('summary', {}, 'Mots à bien reconnaître'),
-    h('div.form', {},
-      h('p.small.muted', {}, 'Argot, mots anglais, noms propres… Whisper les reconnaîtra beaucoup mieux s\'il les connaît à l\'avance. Les prénoms des personnages sont déjà inclus.'),
-      h('label.fld-l', {}, h('span', {}, 'Mots (séparés par des virgules)'),
-        h('textarea.inp', { rows: 2, placeholder: 'nails, meuf, relou, dinguerie, wesh', value: (s.lexicon || []).join(', '), onchange: (e) => { s.lexicon = e.target.value.split(',').map(x => x.trim()).filter(Boolean); change({}); } })),
-      h('label.fld-l', {}, h('span', {}, 'Corrections automatiques (une par ligne)'),
-        h('textarea.inp', { rows: 3, placeholder: 'DNA → nails', value: (s.replacements || []).map(r => `${r.from} → ${r.to}`).join('\n'), onchange: (e) => { s.replacements = parseReplacements(e.target.value); e.target.value = s.replacements.map(r => `${r.from} → ${r.to}`).join('\n'); change({}); } })),
-      h('p.small.muted', {}, 'Les corrections s\'appliquent aux prochaines transcriptions. La transcription d\'origine reste conservée.')));
+// ---------------------------------------------------------------------------
+// Onglet Coller : un script déjà écrit -> scènes, personnages (en couleur), répliques
+let pasteDraft = '';
+function targetPicker() {
+  const sc = scenesOf(P).filter(s => s.id);
+  const sel = h('select.inp', { 'aria-label': 'Où ajouter le script' },
+    h('option', { value: 'end' }, 'À la fin du scénario'),
+    sc.map((s, i) => h('option', { value: s.id }, `À la fin de la scène ${i + 1} — ${s.heading}`)));
+  sel.value = prefs.get('target:' + P.id, 'end');
+  if (![...sel.options].some(o => o.value === sel.value)) sel.value = 'end';
+  sel.addEventListener('change', () => prefs.set('target:' + P.id, sel.value));
+  return sel;
 }
-const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
-
-function engineCard() {
-  const box = h('div.engine-card');
-  const upd = (s) => {
-    if (!box.isConnected && box.dataset.mounted) return off();
-    box.dataset.mounted = 1;
-    const q = (P?.recordings || []).filter(r => r.status === 'queued').length;
-    box.className = 'engine-card ' + (s.online && s.ready ? 'on' : 'off');
-    box.replaceChildren(h('i.led'), h('div', {},
-      h('b', {}, s.online && s.ready ? 'Transcription disponible' : 'Transcription indisponible pour le moment'),
-      h('p.small.muted', {}, s.online && s.ready ? `Moteur local faster-whisper sur votre PC (${prefs.get('model', '') || s.model}). L'audio ne quitte pas votre réseau.`
-        : `${s.error || ''} Vous pouvez enregistrer quand même : les prises restent dans la file d'attente${q ? ` (${q})` : ''} et seront transcrites dès que le PC sera joignable.`)));
-  };
-  const off = engine.onEngine(upd);
-  upd(engine.engineState);
-  return box;
-}
-
-const STATUS = {
-  recording: ['Enregistrement…', 'live'], queued: ['En attente du PC', 'warn'], transcribing: ['Transcription…', 'busy'],
-  transcribed: ['Transcrite — prête à insérer', 'ok'], inserted: ['Insérée dans le scénario', 'done'], error: ['Erreur', 'err'],
+const previewColor = (parsed) => {
+  const map = {}; let k = P.characters.length;
+  for (const n of parsed.names) { const c = findCharacterByName(P, n); map[norm(n)] = c ? c.color : CHAR_COLORS[k++ % CHAR_COLORS.length]; }
+  return (n) => map[norm(n)];
 };
-function takesList() {
-  const list = h('div.takes');
-  const items = [...(P.recordings || [])].reverse();
-  if (!items.length) list.append(h('p.muted.small', {}, 'Aucune prise pour l\'instant.'));
-  for (const r of items) {
-    const [label, kind] = STATUS[r.status] || [r.status, ''];
-    const prog = r.status === 'transcribing' ? (r.position ? ` (file : ${r.position})` : r.progress ? ` ${Math.round(r.progress * 100)} %` : '') : '';
-    const waitPrev = r.status === 'transcribed' && r.auto && (P.recordings || []).some(o => o.auto && o.createdAt < r.createdAt && o.status === 'transcribing');
-    list.append(h('div.take', { 'data-id': r.id },
-      h('div.take-l', {}, h('b', {}, r.name || `Prise — ${fmtDate(r.createdAt)}`), h('span.muted.small', {}, `${fmtTime(r.duration)}${r.recovered ? ' · récupérée après interruption' : ''}`),
-        h('span.pill', { class: kind }, waitPrev ? 'Transcrite — attend la prise précédente' : label + prog), r.error ? h('span.small.err', {}, r.error) : null),
-      h('div.take-a', {},
-        h('button.icon-btn', { title: 'Écouter', 'aria-label': 'Écouter', onclick: (e) => playTake(r, e.currentTarget) }, icon('play', 18)),
-        ['queued', 'error'].includes(r.status) ? h('button.btn.small', { onclick: () => transcribe(r, { auto: true }) }, 'Transcrire') : null,
-        r.status === 'transcribed' ? h('button.btn.small.primary', { onclick: () => insertTranscript(r) }, 'Insérer et relire') : null,
-        r.status === 'inserted' ? h('button.btn.small', { title: 'Réinsérer la transcription (copie)', onclick: () => insertTranscript(r) }, 'Réinsérer') : null,
-        h('button.icon-btn', { title: 'Supprimer la prise', 'aria-label': 'Supprimer la prise', onclick: async () => {
-          if (!(await confirmBox('Supprimer la prise ?', 'L\'audio original sera effacé de cet appareil. Le texte déjà inséré dans le scénario reste.', 'Supprimer', true))) return;
-          P.recordings = P.recordings.filter(x => x.id !== r.id); await store.deleteAudio(r.id); change({ structural: true }); renderTab();
-        } }, icon('trash', 18)))));
-  }
-  return list;
+function scriptPreview(parsed, max = 14) {
+  const col = previewColor(parsed);
+  const rows = parsed.elements.slice(0, max).map(e => {
+    if (e.type === 'character') { const r = h('div.pv.pv-char', {}, h('i.dot'), (findCharacterByName(P, e.name)?.name || e.name.toUpperCase()) + (e.ext ? ` (${e.ext})` : '')); setCharColor(r, col(e.name)); return r; }
+    if (e.type === 'paren') return h('div.pv.pv-paren', {}, `(${e.text})`);
+    return h('div', { class: 'pv pv-' + e.type }, e.type === 'scene' || e.type === 'transition' ? e.text.toUpperCase() : e.text);
+  });
+  if (parsed.elements.length > max) rows.push(h('div.pv.pv-more.muted', {}, `… et ${parsed.elements.length - max} élément(s) de plus`));
+  return h('div.pv-page', {}, rows);
 }
-let player = null;
-async function playTake(r, b) {
-  if (player && player._rid === r.id && !player.paused) { player.pause(); return; }
-  player?.pause();
-  const a = await store.getAudio(r.id);
-  if (!a) return toast('Audio absent de cet appareil.');
-  player = new Audio(URL.createObjectURL(a.blob)); player._rid = r.id; player.play().catch(() => toast('Lecture impossible dans ce navigateur.'));
-}
-
-function detectionSettings() {
-  const s = P.settings;
-  const num = (k, label, step, unit) => h('label.fld-l.inline', {}, h('span', {}, label), h('input.inp', { type: 'number', step, value: s[k], onchange: (e) => { s[k] = +e.target.value; change({}); } }), h('span.muted', {}, unit));
-  const list = (path, label) => {
-    const [a, b] = path;
-    const val = b ? s[a][b] : s[a];
-    return h('label.fld-l', {}, h('span', {}, label), h('input.inp', { value: val.join(', '), onchange: (e) => { const v = e.target.value.split(',').map(x => x.trim().toLowerCase()).filter(Boolean); if (b) s[a][b] = v; else s[a] = v; change({}); } }));
+function renderPaste(c) {
+  const target = targetPicker();
+  const res = h('div.paste-res', { 'aria-live': 'polite' });
+  const ta = h('textarea.inp.paste-ta', { rows: 12, value: pasteDraft, spellcheck: false, 'aria-label': 'Script à coller',
+    placeholder: 'Collez votre script ici.\n\nPar exemple :\nINT. CAFÉ — JOUR\nLUCAS : T\'es en retard.\nEMMA (souriante) : Comme d\'hab.' });
+  let t = null;
+  const upd = () => {
+    pasteDraft = ta.value;
+    const txt = ta.value.trim();
+    if (!txt) { res.replaceChildren(h('div.paste-help', {},
+      h('p', {}, h('b', {}, 'Comment ça marche ? '), 'Collez un script déjà écrit (le vôtre, une transcription, un texte d\'IA…). Les personnages sont reconnus et colorés tout seuls.'),
+      h('ul.small.muted', {}, h('li', {}, '« LUCAS : réplique » ou « Lucas : réplique »'), h('li', {}, 'Le nom seul sur sa ligne, la réplique en dessous'), h('li', {}, '« INT. CAFÉ — JOUR » ou « Scène 2 » pour une nouvelle scène'), h('li', {}, '« (souriant) » pour une indication de jeu')),
+      h('p.small.muted', {}, 'Pas de noms dans votre texte ? Vous les attribuez ensuite phrase par phrase, avec le jeu « Qui parle ? ».'))); return; }
+    const parsed = parseScript(txt, P);
+    const col = previewColor(parsed);
+    const quiParle = h('button.btn', { onclick: () => pasteText({ where: target.value }, txt) }, icon('users', 16), h('span', {}, parsed.names.length ? 'Corriger qui parle (jeu « Qui parle ? »)' : 'Attribuer les phrases (jeu « Qui parle ? »)'));
+    if (!parsed.names.length) {
+      res.replaceChildren(h('div.paste-none', {},
+        h('p', {}, h('b', {}, 'Aucun nom de personnage trouvé dans ce texte.')),
+        h('p.small.muted', {}, 'Avec le jeu « Qui parle ? », vous attribuez chaque phrase à un personnage d\'une touche.'),
+        h('div.paste-btns', {}, h('button.btn.primary', { onclick: () => pasteText({ where: target.value }, txt) }, icon('users', 16), h('span', {}, 'Jouer à « Qui parle ? »')))));
+      return;
+    }
+    const isNew = (n) => !findCharacterByName(P, n);
+    res.replaceChildren(...[
+      h('div.paste-sum', {},
+        h('p', {}, h('b', {}, `${parsed.names.length} personnage${parsed.names.length > 1 ? 's' : ''} trouvé${parsed.names.length > 1 ? 's' : ''}`), h('span.muted', {}, ` · ${parsed.replies} réplique${parsed.replies > 1 ? 's' : ''} · ${parsed.scenes} scène${parsed.scenes > 1 ? 's' : ''}`)),
+        h('div.chips', {}, parsed.names.map(n => { const ch = h('span.chip.pchip', {}, h('i.dot'), findCharacterByName(P, n)?.name || n.toUpperCase(), isNew(n) ? h('small.muted', {}, 'nouveau') : null); setCharColor(ch, col(n)); return ch; }))),
+      h('p.small.muted', {}, 'Aperçu :'),
+      scriptPreview(parsed),
+      parsed.dashLines ? h('p.small.warn-text', {}, `${parsed.dashLines} passage(s) avec tirets sans nom : ils seront mis en action. Utilisez « Qui parle ? » pour les attribuer.`) : null,
+      h('label.fld-l', {}, h('span', {}, 'Ajouter'), target),
+      h('div.paste-btns', {},
+        h('button.btn.primary', { onclick: () => insertScript(parsed, { where: target.value }) }, icon('plus', 16), h('span', {}, 'Ajouter au scénario')),
+        quiParle)].filter(Boolean));
   };
-  return h('details.cheat', {}, h('summary', {}, 'Réglages de détection'),
-    h('div.form', {},
-      num('pauseShort', 'Silence proposé « (un temps) » dès', 0.1, 's'),
-      num('pauseLong', 'Silence proposé « (long silence) » dès', 0.1, 's'),
-      num('silenceDb', 'Seuil de silence', 1, 'dBFS'),
-      num('splitGap', 'Pause pouvant signaler un prénom oublié', 0.1, 's'),
-      list(['commands', 'action'], 'Commande « action »'),
-      list(['commands', 'actionEnd'], 'Commande « fin d\'action »'),
-      list(['commands', 'scene'], 'Commande « scène »'),
-      list(['commands', 'paren'], 'Commande « indication »'),
-      list(['commands', 'transition'], 'Commande « transition »'),
-      list(['parens'], 'Indications de jeu rapides'),
-      h('p.small.muted', {}, 'Séparez les variantes par des virgules. Les prénoms et leurs variantes se règlent dans « Personnages ».')));
+  ta.addEventListener('input', () => { clearTimeout(t); t = setTimeout(upd, 250); });
+  c.replaceChildren(h('div.panel.paste', {},
+    h('div.panel-head', {}, h('h2', {}, 'Coller un script'),
+      h('button.btn.small', { onclick: async () => { try { const x = await navigator.clipboard.readText(); if (x) { ta.value = x; upd(); } } catch { ta.focus(); toast('Touchez la zone de texte, puis « Coller ».'); } } }, icon('file', 14), h('span', {}, 'Coller depuis le presse-papiers'))),
+    ta, res));
+  upd();
 }
-
-async function startRecording(target, ui) {
-  if (!canRecord()) return toast('Micro indisponible : ouvrez l\'appli en HTTPS (ou sur localhost).', { kind: 'err' });
-  const r = { id: uid('r_'), createdAt: Date.now(), status: 'recording', target, auto: true };
-  try {
-    rec = new Recorder(r.id, {
-      onTick: (t) => { ui.timer.textContent = fmtTime(t); },
-      onLevel: (v, st) => ui.meter.push(v, st === 'paused'),
-      onInterrupted: async (msg) => { toast(msg + ' La partie enregistrée est conservée.', { kind: 'warn', ms: 6000 }); await stopRecording(true); },
-    });
-    await rec.start();
-  } catch (e) {
-    rec = null;
-    return toast(e.name === 'NotAllowedError' ? 'Accès au micro refusé. Autorisez-le dans les réglages du navigateur.' : 'Micro indisponible : ' + e.message, { kind: 'err', ms: 6000 });
-  }
-  r.target = prepareTarget(target);          // seulement une fois le micro ouvert
-  P.recordings = [...(P.recordings || []), r];
-  await save();
-  ui.recBtn.classList.add('on'); ui.recBtn.setAttribute('aria-label', 'Arrêter l\'enregistrement');
-  ui.pauseBtn.hidden = false;
-  document.querySelector('.rec-stage')?.classList.add('live');
-  document.querySelector('.rec-hint').textContent = 'Enregistrement… l\'audio est sauvé chaque seconde.';
-  // Sur mobile, passer l'appli en arrière-plan peut couper le micro : on prévient.
-  document.addEventListener('visibilitychange', onHiddenWhileRec);
-}
-function onHiddenWhileRec() {
-  if (document.visibilityState === 'visible' && rec && rec.mr?.state === 'inactive') stopRecording(true);
-}
-async function stopRecording(interrupted = false) {
-  if (!rec) return;
-  const r0 = rec; rec = null;
-  document.removeEventListener('visibilitychange', onHiddenWhileRec);
-  const res = await r0.stop();
-  const r = P.recordings.find(x => x.id === r0.recId);
-  if (res?.transcript) {                                   // dictée du téléphone : transcription déjà faite
-    if (res.blob?.size) await store.putAudio(r.id, res.blob);
-    if (!res.transcript.words.length) { P.recordings = P.recordings.filter(x => x !== r); change({ structural: true }); renderTab(); return toast('Aucune parole reconnue par la dictée.', { kind: 'warn' }); }
-    Object.assign(r, { status: 'transcribed', duration: res.duration, transcript: res.transcript, mime: res.blob?.type, noAudio: !res.blob?.size || undefined, auto: true });
-    change({ structural: true }); await save();
-    return flushInserts();
-  }
-  // moins de ~2 Ko : aucun son n'a été capté (micro coupé ou refusé) — inutile d'envoyer au PC
-  if (!res || res.blob.size < 2000) { P.recordings = P.recordings.filter(x => x !== r); change({ structural: true }); renderTab(); return toast('Aucun son enregistré : vérifiez que le micro est autorisé et non coupé.', { kind: 'err', ms: 6000 }); }
-  await store.putAudio(r.id, res.blob);
-  Object.assign(r, { status: 'queued', duration: res.duration, mime: res.blob.type, recovered: interrupted || undefined });
-  change({ structural: true });
-  await save();
-  if (curTab === 'record') renderTab();
-  if (engine.engineState.online && engine.engineState.ready) transcribe(r, { auto: true });
-  else toast('Prise enregistrée. Elle sera transcrite quand le PC sera disponible.', { ms: 5000 });
-  flushInserts();
-}
-
-// --- Dictée du téléphone (moteur du navigateur) -------------------------------
-class LiveSession {
-  constructor(recId, ui) { this.recId = recId; this.ui = ui; this.live = true; this.state = 'idle'; }
-  async start() {
-    this.dict = new LiveDictation({
-      onText: (t, interim) => { this.ui.liveBox.textContent = (t + (interim ? ' ' + interim : '')).trim() || '…'; this.ui.liveBox.scrollTop = 1e9; },
-      onError: (err) => { toast(err === 'not-allowed' || err === 'service-not-allowed' ? 'Dictée refusée : autorisez la reconnaissance vocale et le micro pour ce site (Réglages > Safari).' : 'La dictée s\'est arrêtée : ' + err, { kind: 'err', ms: 7000 }); stopRecording(); },
-    });
-    this.dict.start();
-    this.state = 'recording';
-    this.t0 = performance.now();
-    this.timer = setInterval(() => { this.ui.timer.textContent = fmtTime(this.time()); }, 250);
-    // Audio original en parallèle (pour la réécoute) — facultatif : certains téléphones refusent micro + dictée en même temps.
-    if (prefs.get('liveAudio', true) && canRecord()) {
-      try { this.audio = new Recorder(this.recId, { onLevel: (v) => this.ui.meter.push(v) }); await this.audio.start(); }
-      catch { this.audio = null; }
-    }
-    if (!this.audio) this.ui.meter.note('Forme d\'onde indisponible (audio original désactivé) — le texte ci-dessous confirme la captation.');
-    try { this.lock = await navigator.wakeLock?.request('screen'); } catch { /* facultatif */ }
-  }
-  time() { return (performance.now() - this.t0) / 1000; }
-  async stop() {
-    this.state = 'stopped';
-    clearInterval(this.timer);
-    this.lock?.release().catch(() => {});
-    const transcript = await this.dict.stop();
-    const a = this.audio ? await this.audio.stop() : null;
-    return { transcript, blob: a?.blob, duration: this.time() };
-  }
-}
-async function startLive(target, ui) {
-  const r = { id: uid('r_'), createdAt: Date.now(), status: 'recording', target, auto: true, engine: 'live', name: 'Dictée' };
-  const s = new LiveSession(r.id, ui);
-  try { await s.start(); }
-  catch (e) { return toast('Dictée indisponible : ' + e.message, { kind: 'err', ms: 6000 }); }
-  r.target = prepareTarget(target);
-  rec = s;
-  P.recordings = [...(P.recordings || []), r];
-  await save();
-  ui.recBtn.classList.add('on'); ui.recBtn.setAttribute('aria-label', 'Arrêter la dictée');
-  ui.liveBox.hidden = false; ui.liveBox.textContent = '…';
-  document.querySelector('.rec-stage')?.classList.add('live');
-  document.querySelector('.rec-hint').textContent = 'Dictée en cours… le texte apparaît ci-dessous.';
-  document.querySelectorAll('.mode-seg button').forEach(b => b.disabled = true);
-}
-
-function liveCard() {
-  return h('div.engine-card.on', {}, h('i.led'), h('div', {},
-    h('b', {}, 'Dictée du téléphone — sans le Mac'),
-    h('p.small.muted', {}, 'Utilise le moteur de reconnaissance vocale de votre téléphone (sur iPhone, celui de la dictée d\'Apple). Fonctionne en 4G. Selon les réglages de l\'appareil, l\'audio peut être traité par Apple ou Google. Pas d\'import de fichiers dans ce mode ; silences et voix sont estimés plus grossièrement qu\'avec Whisper.'),
-    h('label.check.small', {}, h('input', { type: 'checkbox', checked: prefs.get('liveAudio', true), onchange: (e) => prefs.set('liveAudio', e.target.checked) }), h('span', {}, 'Garder l\'audio original pour la réécoute (décochez si la dictée ne démarre pas)'))));
-}
-
-async function importAudio(f, target) {
-  target = prepareTarget(target);
-  const r = { id: uid('r_'), createdAt: Date.now(), status: 'queued', target, name: f.name, auto: true };
-  await store.putAudio(r.id, f, f.name);
-  r.duration = await blobDuration(f);
-  r.mime = f.type;
-  P.recordings = [...(P.recordings || []), r];
+async function insertScript(parsed, target) {
+  const { elements, created } = materialize(parsed, P, (n) => addCharacter(P, n, { provisional: P.nameKind === 'provisoire' }));
+  const { elements: added } = insertTake(P, elements, target);
   change({ structural: true }); await save();
-  if (curTab === 'record') renderTab();
-  if (engine.engineState.online && engine.engineState.ready) transcribe(r, { auto: true });
-  else toast(`« ${f.name} » ajouté à la file d'attente (PC hors ligne).`);
-}
-
-// --- Transcription (file d'attente) ---------------------------------------
-const polling = new Set();
-const sending = new Set();     // prises en cours d'envoi : jamais deux envois pour la même prise
-async function transcribe(r, { auto = false } = {}) {
-  if (sending.has(r.id) || r.status === 'transcribing') return;
-  sending.add(r.id);
-  try { await transcribeOnce(r, { auto }); } finally { sending.delete(r.id); }
-}
-async function transcribeOnce(r, { auto }) {
-  const st = await engine.check();
-  if (!st.online || !st.ready) { toast('PC indisponible : la prise reste en file d\'attente.', { kind: 'warn' }); return; }
-  const a = await store.getAudio(r.id);
-  if (!a) return toast('Audio introuvable sur cet appareil.');
-  try {
-    r.status = 'transcribing'; r.error = null; r.auto = auto || r.auto; change({}); refreshTakes();
-    const job = await engine.submitJob(a.blob, { prompt: whisperPrompt(P), hotwords: whisperHotwords(P), model: prefs.get('model', '') || undefined, name: a.name || 'audio' + extFor(a.blob.type) });
-    r.jobId = job.id; r.position = job.position; change({}); await save();
-    poll(P.id, r.id);
-  } catch (e) {
-    r.status = e.status ? 'error' : 'queued'; r.error = e.status ? e.message : null;
-    if (e.status === 401) r.error = 'Jeton refusé : refaites l\'appairage dans Réglages.';
-    change({}); refreshTakes(); toast('Envoi impossible : ' + e.message, { kind: 'err' });
-  }
-}
-async function poll(pid, rid) {
-  const k = pid + rid; if (polling.has(k)) return; polling.add(k);
-  try {
-    for (;;) {
-      await new Promise(r => setTimeout(r, 1500));
-      const p = P?.id === pid ? P : await store.getProject(pid);
-      const r = p?.recordings?.find(x => x.id === rid);
-      if (!r || r.status !== 'transcribing') return;
-      let j;
-      try { j = await engine.jobStatus(r.jobId); }
-      catch (e) {
-        if (e.status === 404) { r.status = 'queued'; r.jobId = null; await persist(p); return; }   // serveur redémarré
-        await new Promise(res => setTimeout(res, 5000)); continue;                                   // PC momentanément injoignable
-      }
-      r.progress = j.progress; r.position = j.position;
-      if (j.status === 'done') {
-        r.transcript = j.result; r.status = 'transcribed'; r.jobId = null;
-        await persist(p);
-        if (P?.id === pid && r.auto) { if (rec) toast('Prise précédente transcrite : elle sera insérée à la fin de l\'enregistrement.'); else await flushInserts(); }
-        else toast(`Transcription prête : « ${p.title} ».`);
-        return;
-      }
-      if (j.status === 'error') { r.status = 'error'; r.error = j.error; await persist(p); return; }
-      if (P?.id === pid) refreshTakes();
-    }
-  } finally { polling.delete(k); }
-}
-async function persist(p) {
-  if (P && p.id === P.id) { change({}); await save(); refreshTakes(); } else { await store.putProject(p); }
-}
-function refreshTakes() {
-  const t = document.querySelector('.takes');
-  if (t && P) t.replaceWith(takesList());
-}
-function resumeJobs() {
-  for (const r of P.recordings || []) {
-    if (r.status === 'transcribing' && r.jobId) poll(P.id, r.id);
-    if (r.status === 'recording') r.status = 'queued';      // enregistrement coupé
-  }
-}
-// Quand le PC redevient joignable : transcrire la file d'attente et envoyer les transferts en attente.
-let queueRunning = false;
-async function processQueue() {
-  const s = engine.engineState;
-  if (!s.online || !s.ready || queueRunning || rec) return;
-  queueRunning = true;
-  try {
-    for (const p0 of await store.listProjects()) {
-      const p = P?.id === p0.id ? P : p0;
-      for (const r of p.recordings || []) {
-        if (r.status !== 'queued') continue;
-        if (P?.id === p.id) { await transcribe(r, {}); continue; }
-        const a = await store.getAudio(r.id); if (!a) continue;
-        try {
-          const job = await engine.submitJob(a.blob, { prompt: whisperPrompt(p), hotwords: whisperHotwords(p), model: prefs.get('model', '') || undefined, name: a.name });
-          r.status = 'transcribing'; r.jobId = job.id; await store.putProject(p); poll(p.id, r.id);
-        } catch { /* on réessaiera */ }
-      }
-      if (p.syncPending && p.autoSync) await sendToPC(p, { quiet: true }).catch(() => {});
-    }
-  } finally { queueRunning = false; }
-}
-
-// « Nouvelle scène » : la scène est créée dès le début de la prise ; les prises suivantes s'y ajoutent.
-function prepareTarget(t) {
-  if (!t || t.where !== 'new') return t || { where: 'end' };
-  const sc = el('scene', t.heading ? formatHeadingInput(t.heading) : '', t.heading ? {} : { flags: [{ kind: 'scene', level: 'info', msg: 'Nouvelle scène : ajoutez son en-tête (INT./EXT. — LIEU — JOUR/NUIT).' }] });
-  P.elements.push(sc);
-  change({ structural: true });
-  prefs.set('target:' + P.id, sc.id);
-  const sel = document.querySelector('.rec-opts select');
-  if (sel) { const n = scenesOf(P).filter(s => s.id).length; sel.insertBefore(h('option', { value: sc.id }, `À la fin de la scène ${n} — ${sc.text || 'nouvelle scène'}`), sel.lastElementChild); sel.value = sc.id; sel.nextElementSibling.hidden = true; }
-  return { where: sc.id };
-}
-const formatHeadingInput = (t) => /^(int[ée]rieur|ext[ée]rieur)\b/i.test(t.trim()) ? formatSceneHeadingSafe(t) : t.toUpperCase();
-
-// Insère les prises transcrites DANS L'ORDRE où elles ont été enregistrées :
-// une prise attend que les précédentes (encore en transcription) soient prêtes.
-let flushing = false;
-async function flushInserts() {
-  if (rec || !P || flushing) return;
-  flushing = true;
-  try {
-    const pending = (P.recordings || []).filter(r => r.auto && ['transcribing', 'transcribed'].includes(r.status)).sort((a, b) => a.createdAt - b.createdAt);
-    const ready = [];
-    for (const r of pending) { if (r.status !== 'transcribed') break; ready.push(r); }
-    const waiting = pending.length - ready.length;
-    for (const r of ready) await insertTranscript(r, { last: r === ready[ready.length - 1] });
-    if (waiting && ready.length === 0 && pending[0]?.status === 'transcribing') refreshTakes();
-  } finally { flushing = false; }
-}
-
-async function insertTranscript(r, { last = true } = {}) {
-  if (!r.transcript) return;
-  if (r.target?.where === 'new') {             // ancienne prise : on crée la scène une fois, partagée par les prises sœurs
-    const t = r.target, nt = prepareTarget(t);
-    for (const o of P.recordings) if (o.target === t || (o.target?.where === 'new' && o.target?.heading === t.heading)) o.target = nt;
-    r.target = nt;
-  }
-  const a = await store.getAudio(r.id);
-  let analysis = null;
-  if (a && !r.transcript.live) { try { analysis = await analyzeBlob(a.blob, P.settings); } catch { toast('Analyse audio impossible dans ce navigateur : les silences sont estimés depuis la transcription.', { kind: 'warn', ms: 5000 }); } }
-  const at0 = insertionPoint(P, r.target);
-  const { elements, profiles } = transcriptToScript(P, r.transcript, analysis, { recId: r.id, prevSpeakers: lastSpeakers(P, at0) });
-  if (!elements.length) { toast('Aucune parole reconnue dans cette prise.'); r.status = 'inserted'; r.auto = false; change({ structural: true }); return; }
-  for (const [id, f0] of Object.entries(profiles || {})) { const c = P.characters.find(c => c.id === id); if (c) c.voice = { f0: c.voice?.f0 ? Math.round((c.voice.f0 + f0) / 2) : f0 }; }
-  const { elements: added } = insertTake(P, elements, r.target);
-  // La prise a dicté sa propre scène (« Scène. Intérieur… ») : les prises suivantes continuent dans cette scène.
-  const lastScene = [...added].reverse().find(e => e.type === 'scene');
-  if (lastScene && r.target?.where && r.target.where !== 'end') {
-    const old = r.target.where;
-    for (const o of P.recordings) if (o !== r && o.target?.where === old && o.status !== 'inserted') o.target = { where: lastScene.id };
-    if (prefs.get('target:' + P.id) === old) prefs.set('target:' + P.id, lastScene.id);
-  }
-  r.status = 'inserted'; r.insertedAt = Date.now(); r.auto = false;
-  change({ structural: true }); await save();
-  if (!last) return;
-  const n = reviewItems(P).length;
-  toast(n ? `Prise insérée. ${n} passage${n > 1 ? 's' : ''} à vérifier.` : 'Prise insérée. Aucun passage ambigu.');
+  pasteDraft = '';
+  toast(`Script ajouté : ${added.filter(e => e.type === 'character').length} répliques${created.length ? `, ${created.length} nouveau${created.length > 1 ? 'x' : ''} personnage${created.length > 1 ? 's' : ''}` : ''}.`);
   readMode = false;
-  if (curTab !== 'write') go(`#/p/${P.id}/write`); else renderTab();
-  setTimeout(() => { if (added[0]) editor.focus(added[0].id, 0); if (n) review.open(added.find(e => reviewItems(P).includes(e))?.id, { intro: true }); }, 150);
+  go(`#/p/${P.id}/write`);
+  setTimeout(() => { if (added[0]) editor.focus(added[0].id, 0); }, 150);
+}
+// Coller plusieurs lignes directement dans l'éditeur : même reconnaissance
+function pasteIntoEditor(cur, text) {
+  const parsed = parseScript(text, P);
+  if (!parsed.names.length && !parsed.scenes) return false;           // texte simple : collage normal
+  const { elements, created } = materialize(parsed, P, (n) => addCharacter(P, n, { provisional: P.nameKind === 'provisoire' }));
+  let at = P.elements.findIndex(e => e.id === cur.id);
+  if (at < 0) at = P.elements.length - 1;
+  const empty = !(cur.text || '').trim() && cur.type !== 'character';
+  P.elements.splice(empty ? at : at + 1, empty ? 1 : 0, ...elements);
+  change({ structural: true });
+  editor.render(); refreshSide();
+  toast(`Script reconnu : ${parsed.replies} répliques${created.length ? `, ${created.length} personnage${created.length > 1 ? 's' : ''} ajouté${created.length > 1 ? 's' : ''}` : ''}.`);
+  setTimeout(() => editor.focus(elements[elements.length - 1].id), 50);
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -830,7 +457,7 @@ function renderChars(c) {
         h('div.char-meta', {},
           h('label.check', {}, h('input', { type: 'checkbox', checked: ch.provisional, onchange: (e) => { ch.provisional = e.target.checked; change({}); renderTab(); } }), h('span', {}, 'Prénom provisoire')),
           h('span.muted.small', {}, `${counts[ch.id] || 0} réplique${(counts[ch.id] || 0) > 1 ? 's' : ''}`),
-          ch.voice?.f0 ? h('span.muted.small', { title: 'Hauteur de voix moyenne mesurée quand vous jouez ce rôle (simple indice).' }, `voix ≈ ${ch.voice.f0} Hz`) : null),
+          null),
         h('div.swatches', { role: 'radiogroup', 'aria-label': `Couleur de ${ch.name}` },
           COLOR_PRESETS.map(col => h('button.swatch', { role: 'radio', 'aria-checked': String(ch.color.toLowerCase() === col), 'aria-label': col, title: col, style: { background: col }, class: ch.color.toLowerCase() === col ? 'on' : '', onclick: () => { ch.color = col; change({ structural: true }); renderTab(); } })),
           h('label.swatch.custom', { title: 'Autre couleur' }, h('input', { type: 'color', value: ch.color, 'aria-label': 'Autre couleur', onchange: (e) => { ch.color = e.target.value; change({ structural: true }); renderTab(); } }), '+'))),
@@ -855,34 +482,60 @@ function renderChars(c) {
 
 // ---------------------------------------------------------------------------
 // Onglet Scènes
+// En-tête « INT. CAFÉ — JOUR » <-> { ie: 'INT.', lieu: 'CAFÉ', moment: 'JOUR' }
+const IE = ['INT.', 'EXT.', 'INT./EXT.'];
+const MOMENTS = ['JOUR', 'NUIT', 'MATIN', 'SOIR', 'AUBE', 'CRÉPUSCULE', 'PLUS TARD', 'CONTINU'];
+function splitHeading(t) {
+  const m = String(t || '').toUpperCase().match(/^\s*(INT\.\/EXT\.|EXT\.\/INT\.|INT\.|EXT\.)?\s*(.*?)\s*(?:[—–-]\s*([^—–-]+))?\s*$/);
+  return { ie: m?.[1] === 'EXT./INT.' ? 'INT./EXT.' : (m?.[1] || ''), lieu: (m?.[2] || '').trim(), moment: (m?.[3] || '').trim() };
+}
+const joinHeading = ({ ie, lieu, moment }) => [[ie, lieu].filter(Boolean).join(' '), moment].filter(Boolean).join(' — ');
+
+function sceneCard(s, i, sc, num) {
+  const els = P.elements.slice(s.start, s.end + 1);
+  const ids = [...new Set(els.filter(e => e.type === 'character' && e.charId).map(e => e.charId))];
+  const headEl = s.id ? P.elements.find(e => e.id === s.id) : null;
+  const first = els.find(e => e.type === 'dialogue' || e.type === 'action');
+  const writeIt = () => { readMode = false; go(`#/p/${P.id}/write`); setTimeout(() => editor.focus(s.id || els[0]?.id), 120); };
+  let head;
+  if (headEl) {
+    const hp = splitHeading(headEl.text);
+    const save = () => { headEl.text = joinHeading({ ie: ie.value, lieu: lieu.value.trim().toUpperCase(), moment: mo.value }); change({ structural: true }); };
+    const ie = h('select.inp.sc-ie', { 'aria-label': 'Intérieur ou extérieur', onchange: save }, h('option', { value: '' }, '—'), IE.map(x => h('option', { value: x, selected: hp.ie === x }, { 'INT.': 'Intérieur', 'EXT.': 'Extérieur', 'INT./EXT.': 'Int. / Ext.' }[x])));
+    const lieu = h('input.inp.sc-lieu', { value: hp.lieu, placeholder: 'Lieu (ex. : CAFÉ)', 'aria-label': 'Lieu', autocapitalize: 'characters', onchange: save });
+    const mo = h('select.inp.sc-mo', { 'aria-label': 'Moment', onchange: save }, h('option', { value: '' }, '—'), [...new Set([...MOMENTS, hp.moment].filter(Boolean))].map(x => h('option', { value: x, selected: hp.moment === x }, x[0] + x.slice(1).toLowerCase())));
+    head = h('div.sc-head', {}, ie, lieu, mo);
+  } else head = h('p.sc-intro', {}, 'Début du scénario (avant la première scène)');
+  const notes = s.id ? h('details.sc-notes', { open: !!P.sceneNotes[s.id] }, h('summary', {}, icon('pen', 14), h('span', {}, P.sceneNotes[s.id] ? 'Notes de mise en scène' : 'Ajouter des notes de mise en scène')),
+    h('textarea.inp', { rows: 2, value: P.sceneNotes[s.id] || '', placeholder: 'Jeu, lumière, cadrage… (pas dans le script des acteurs)', oninput: (e) => { P.sceneNotes[s.id] = e.target.value; change({}); } })) : null;
+  return h('article.scene-card', {},
+    h('div.sc-top', {}, h('span.sc-n', { 'aria-label': `Scène ${num}` }, num || '·'), head),
+    h('div.sc-info', {},
+      h('div.chips', {}, ids.length ? ids.map(id => { const c = P.characters.find(x => x.id === id); if (!c) return null; const ch = h('span.chip.pchip', {}, h('i.dot'), c.name); setCharColor(ch, c.color); return ch; }) : h('span.muted.small', {}, 'Aucun personnage ne parle')),
+      h('span.muted.small', {}, `≈ ${fmtDuration(estimateDuration(P, els))}`)),
+    first ? h('p.sc-first', {}, '« ' + first.text.slice(0, 110) + (first.text.length > 110 ? '…' : '') + ' »') : h('p.sc-first.muted', {}, 'Scène vide pour l\'instant.'),
+    notes,
+    h('div.sc-acts', {},
+      h('button.btn.small.primary', { onclick: writeIt }, icon('pen', 14), h('span', {}, 'Écrire')),
+      h('button.btn.small', { disabled: i === 0, title: 'Déplacer avant la scène précédente', onclick: () => { moveScene(P, i, i - 1); change({ structural: true }); renderTab(); } }, icon('up', 14), h('span', {}, 'Avant')),
+      h('button.btn.small', { disabled: i === sc.length - 1, title: 'Déplacer après la scène suivante', onclick: () => { moveScene(P, i, i + 1); change({ structural: true }); renderTab(); } }, icon('down', 14), h('span', {}, 'Après')),
+      h('button.btn.small.ghost-danger', { onclick: async () => {
+        if (!(await confirmBox('Supprimer cette scène ?', `${s.heading} et tout son contenu (${els.length - (s.id ? 1 : 0)} élément(s)). Annulable avec ⌘Z.`, 'Supprimer', true))) return;
+        P.elements.splice(s.start, s.end - s.start + 1); change({ structural: true }); renderTab();
+      } }, icon('trash', 14), h('span', {}, 'Supprimer'))));
+}
 function renderScenes(c) {
   const sc = scenesOf(P);
-  const list = h('div.scenes');
-  sc.forEach((s, i) => {
-    const els = P.elements.slice(s.start, s.end + 1);
-    const who = [...new Set(els.filter(e => e.type === 'character' && e.charId).map(e => displayText(P, e)))];
-    const headEl = s.id ? P.elements.find(e => e.id === s.id) : null;
-    list.append(h('div.scene-card', {},
-      h('div.sc-top', {},
-        h('span.sc-n', {}, s.id ? String(sc.filter(x => x.id).indexOf(s) + 1) : '·'),
-        headEl ? h('input.inp.sc-h', { value: headEl.text, placeholder: 'INT. LIEU — JOUR', 'aria-label': 'En-tête de scène', onchange: (e) => { headEl.text = e.target.value.toUpperCase(); change({ structural: true }); renderTab(); } }) : h('span.muted', {}, '(texte avant la première scène)'),
-        h('div.sc-acts', {},
-          h('button.icon-btn', { disabled: i === 0, 'aria-label': 'Monter', title: 'Monter', onclick: () => { moveScene(P, i, i - 1); change({ structural: true }); renderTab(); } }, icon('up', 18)),
-          h('button.icon-btn', { disabled: i === sc.length - 1, 'aria-label': 'Descendre', title: 'Descendre', onclick: () => { moveScene(P, i, i + 1); change({ structural: true }); renderTab(); } }, icon('down', 18)),
-          h('button.icon-btn', { 'aria-label': 'Écrire cette scène', title: 'Écrire', onclick: () => { go(`#/p/${P.id}/write`); setTimeout(() => s.id && editor.focus(s.id), 120); } }, icon('pen', 18)),
-          h('button.icon-btn', { 'aria-label': 'Supprimer la scène', title: 'Supprimer la scène', onclick: async () => {
-            if (!(await confirmBox('Supprimer cette scène ?', `${s.heading} et ses ${els.length - 1} élément(s). (Annulable avec ⌘Z.)`, 'Supprimer', true))) return;
-            P.elements.splice(s.start, s.end - s.start + 1); change({ structural: true }); renderTab();
-          } }, icon('trash', 18)))),
-      h('p.muted.small', {}, `≈ ${fmtDuration(estimateDuration(P, els))} · ${who.join(', ') || 'aucun dialogue'}`),
-      s.id ? h('label.fld-l', {}, h('span.small.muted', {}, 'Notes de réalisation (jeu, lumière, mise en scène — hors scénario)'),
-        h('textarea.inp', { rows: 2, value: P.sceneNotes[s.id] || '', oninput: (e) => { P.sceneNotes[s.id] = e.target.value; change({}); } })) : null));
-  });
-  c.replaceChildren(h('div.panel', {},
-    h('div.panel-head', {}, h('h2', {}, 'Scènes'), h('span.muted', {}, `Durée totale indicative ≈ ${fmtDuration(estimateDuration(P))}`)),
-    list,
-    h('button.btn', { onclick: () => { P.elements.push(el('scene', '')); change({ structural: true }); renderTab(); } }, icon('plus', 16), h('span', {}, 'Ajouter une scène')),
-    h('label.fld-l', {}, h('h3', {}, 'Notes générales de réalisation'), h('p.small.muted', {}, 'Séparées du scénario destiné aux acteurs. Exclues du PDF sauf si vous cochez l\'option.'),
+  let n = 0;
+  const list = h('div.scenes', {}, sc.map((s, i) => sceneCard(s, i, sc, s.id ? String(++n) : '')));
+  const addScene = () => { const e = el('scene', ''); P.elements.push(e); change({ structural: true }); renderTab(); setTimeout(() => document.querySelector('.scene-card:last-child .sc-lieu')?.focus(), 50); };
+  c.replaceChildren(h('div.panel.scenes-panel', {},
+    h('div.panel-head', {}, h('h2', {}, 'Scènes'), h('span.muted', {}, `${n} scène${n > 1 ? 's' : ''} · ≈ ${fmtDuration(estimateDuration(P))} au total`)),
+    h('p.sc-help', {}, 'Le plan de votre film : une scène = un lieu et un moment. Ici, vous changez l\'ordre des scènes, vous précisez où et quand elles se passent, et vous notez vos idées de mise en scène. Pour écrire le texte, touchez « Écrire ».'),
+    sc.length ? list : h('div.lib-empty', {}, h('p', {}, 'Pas encore de scène.'), h('p.muted.small', {}, 'Ajoutez-en une, ou collez un script dans l\'onglet « Coller » : les scènes sont créées toutes seules.')),
+    h('button.btn.primary.sc-add', { onclick: addScene }, icon('plus', 16), h('span', {}, 'Ajouter une scène')),
+    h('details.sc-notes.general', { open: !!P.notes }, h('summary', {}, h('b', {}, 'Notes générales de réalisation')),
+      h('p.small.muted', {}, 'Séparées du script des acteurs. Exclues du PDF sauf si vous cochez l\'option à l\'export.'),
       h('textarea.inp', { rows: 4, value: P.notes || '', oninput: (e) => { P.notes = e.target.value; change({}); } }))));
 }
 
@@ -941,8 +594,7 @@ function renderExport(c) {
         h('h3', {}, 'Autres formats'),
         h('button.btn', { onclick: () => download(new Blob([toFountain(P)], { type: 'text/plain;charset=utf-8' }), slug(P.title) + '.fountain') }, icon('download', 16), h('span', {}, 'Fountain (.fountain)')),
         h('button.btn', { onclick: backup }, icon('download', 16), h('span', {}, 'Sauvegarde complète avec audio (.svproj)')),
-        h('h3', {}, 'Téléphone ↔ PC'),
-        syncBox()))));
+))));
   upd();
 }
 
@@ -953,62 +605,6 @@ async function backup() {
     audio[r.id] = { name: a.name, data: await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(a.blob); }) };
   }
   download(new Blob([JSON.stringify({ format: 'scriptvoice-backup', version: 1, exportedAt: Date.now(), project: P, audio })], { type: 'application/json' }), slug(P.title) + '.svproj');
-}
-
-function syncBox() {
-  const box = h('div.sync');
-  const remote = h('div.remote');
-  const st = engine.engineState;
-  box.append(
-    h('p.small.muted', {}, st.online ? 'Le PC est joignable. Le transfert passe uniquement par votre réseau, protégé par le jeton d\'appairage.' : 'Le PC est hors ligne. « Envoyer » mettra le transfert en file d\'attente : il partira dès que le PC sera joignable (appli ouverte).'),
-    h('div.row-btns', {},
-      h('button.btn', { onclick: () => sendToPC(P) }, icon('pc', 16), h('span', {}, P.syncPending ? 'Envoyer au PC (en attente)' : 'Envoyer ce projet au PC')),
-      h('button.btn', { disabled: !st.online, onclick: async () => {
-        try {
-          const { projects } = await engine.remoteProjects();
-          remote.replaceChildren(...(projects.length ? projects.map(rp => h('div.take', {}, h('div.take-l', {}, h('b', {}, rp.title), h('span.muted.small', {}, `${fmtDate(rp.updatedAt)} · ${rp.recordings} prise(s)`)), h('button.btn.small', { onclick: () => pullFromPC(rp.id) }, 'Récupérer'))) : [h('p.muted.small', {}, 'Aucun projet sur le PC.')]));
-        } catch (e) { toast(e.message, { kind: 'err' }); }
-      } }, h('span', {}, 'Projets sur le PC…'))),
-    remote);
-  return box;
-}
-
-async function sendToPC(p, { quiet = false } = {}) {
-  const st = await engine.check();
-  if (!st.online) { p.syncPending = true; p.autoSync = true; if (p === P) change({}); else await store.putProject(p); if (!quiet) toast('PC hors ligne : transfert mis en file d\'attente.', { kind: 'warn' }); return; }
-  const doPush = async (force) => {
-    await engine.pushProject(p, force);
-    for (const r of p.recordings || []) {
-      if (r.syncedAudio) continue;
-      const a = await store.getAudio(r.id); if (!a) continue;
-      await engine.pushAudio(r.id, a.blob); r.syncedAudio = true;
-    }
-    p.syncPending = false; p.autoSync = false; p.syncedAt = Date.now();
-    await engine.pushProject(p, true);
-    if (p === P) { save(); renderTab(); } else await store.putProject(p);
-    if (!quiet) toast('Projet envoyé au PC.');
-  };
-  try { await doPush(false); }
-  catch (e) {
-    if (e.status === 409 && !quiet && await confirmBox('Version plus récente sur le PC', 'Le PC a une version plus récente de ce projet. L\'écraser ? (Le PC garde une copie de l\'ancienne version.)', 'Écraser', true)) await doPush(true).catch(err => toast(err.message, { kind: 'err' }));
-    else if (!quiet) toast('Envoi impossible : ' + e.message, { kind: 'err' });
-  }
-}
-
-async function pullFromPC(id) {
-  try {
-    const rp = await engine.remoteProject(id);
-    const local = await store.getProject(id);
-    if (local && local.updatedAt > rp.updatedAt && !(await confirmBox('Version locale plus récente', `La version de cet appareil est plus récente (${fmtDate(local.updatedAt)}). La remplacer par celle du PC ?`, 'Remplacer', true))) return;
-    for (const r of rp.recordings || []) {
-      if (await store.getAudio(r.id)) continue;
-      try { await store.putAudio(r.id, await engine.remoteAudio(r.id)); } catch { /* audio non transféré */ }
-    }
-    await store.putProject(rp);
-    if (P?.id === id) P = null;
-    toast(`« ${rp.title} » récupéré depuis le PC.`);
-    go(`#/p/${id}/write`);
-  } catch (e) { toast('Récupération impossible : ' + e.message, { kind: 'err' }); }
 }
 
 // ---------------------------------------------------------------------------
@@ -1030,26 +626,7 @@ async function boot() {
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyTheme);
   if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
   navigator.storage?.persist?.().catch(() => {});
-  await engine.initPairing();
-  engine.startWatching();
-  engine.onEngine(() => { processQueue(); flushIdeas(); });
-  // Enregistrements interrompus (appli fermée, appel, crash) : on récupère l'audio déjà sauvé.
-  try {
-    const orphans = await recoverOrphans();
-    if (orphans.length) {
-      const projects = await store.listProjects();
-      for (const o of orphans) {
-        const p = projects.find(p => (p.recordings || []).some(r => r.id === o.recId));
-        if (!p) continue;
-        const r = p.recordings.find(r => r.id === o.recId);
-        await store.putAudio(r.id, o.blob);
-        Object.assign(r, { status: 'queued', duration: await blobDuration(o.blob) ?? o.duration, recovered: true, auto: false });
-        await store.putProject(p);
-        toast(`Enregistrement interrompu récupéré dans « ${p.title} ».`, { ms: 6000 });
-      }
-    }
-  } catch { /* rien à récupérer */ }
-  addEventListener('beforeunload', (e) => { if (rec) { e.preventDefault(); e.returnValue = ''; } });
+  if (/^#(pair|.*&pc=)/.test(location.hash)) history.replaceState(null, '', location.pathname);   // ancien lien d'appairage avec le Mac
   addEventListener('resize', () => editor?.autosizeAll());
   route();
 }

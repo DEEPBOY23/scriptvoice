@@ -23,8 +23,11 @@ export function splitPasted(text, project, { bySentence = true } = {}) {
   let seq = 0, para = 0, pendingName = null;
   const push = (o) => items.push({ id: 'i' + (seq++), who: null, auto: false, para, ...o });
   const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+  // un prénom écrit en minuscules (« Lucas : … ») est retenu s'il revient au moins deux fois
+  const seen = {};
+  for (const l of lines) { const m = l.trim().replace(/\*\*/g, '').match(NAMED_RE); if (m) { const k = norm(m[1]); seen[k] = (seen[k] || 0) + 1; } }
   for (let raw of lines) {
-    const line = raw.replace(/\s+/g, ' ').trim();
+    const line = raw.replace(/\*\*|__/g, '').replace(/\s+/g, ' ').trim();
     if (!line) { para++; pendingName = null; continue; }
     if (SCENE_RE.test(line)) { push({ kind: 'scene', text: formatSceneHeading(line) || line.toUpperCase() }); para++; continue; }
     const pm = line.match(PAREN_RE);
@@ -34,7 +37,7 @@ export function splitPasted(text, project, { bySentence = true } = {}) {
     let who = null, body = line;
     const m = line.match(NAMED_RE) || (line.match(NAMED_DOT_RE)?.[1] && findCharacterByName(project, line.match(NAMED_DOT_RE)[1]) ? line.match(NAMED_DOT_RE) : null);
     // un nom n'est retenu que s'il est en MAJUSCULES (« LUCAS : ») ou déjà connu : « Il dit : viens » reste du texte
-    const isName = (n) => n.split(/\s+/).length <= 3 && (/^[A-ZÀ-ÖØ-Þ'’ -]+$/.test(n) || !!findCharacterByName(project, n));
+    const isName = (n) => n.split(/\s+/).length <= 3 && (/^[A-ZÀ-ÖØ-Þ'’ -]+$/.test(n) || !!findCharacterByName(project, n) || (/^[A-ZÀ-ÖØ-Þ]/.test(n) && seen[norm(n)] >= 2));
     if (m && isName(m[1].trim())) { who = m[1].trim(); body = m[2].trim(); }
     else if (pendingName) who = pendingName;
     pendingName = null;

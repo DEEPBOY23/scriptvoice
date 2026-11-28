@@ -6,16 +6,23 @@ import { splitPasted, applyNames, suggest, buildElements, stats } from './paste.
 
 const draftKey = (p) => 'paste:' + p.id;
 
-export async function openPaste({ getProject, change, onDone }) {
+export async function openPaste({ getProject, change, onDone, text }) {
   const P = getProject();
   const draft = prefs.get(draftKey(P));
-  if (draft?.items?.length) {
+  if (text) prefs.set(draftKey(P), null);
+  else if (draft?.items?.length) {
     const v = await modal('Partie en cours', h('p', {}, `Vous aviez commencé à attribuer un texte (${draft.items.filter(i => i.kind === 'line' && i.who).length} phrases sur ${draft.items.filter(i => i.kind === 'line').length}).`),
       [{ label: 'Nouveau texte', value: 'new' }, { label: 'Reprendre', value: 'resume', primary: true }]);
     if (!v) return;
     if (v === 'resume') return play({ P, getProject, change, onDone, items: draft.items, start: draft.i || 0 });
     prefs.set(draftKey(P), null);
   }
+  const res = text ? { text, bySentence: true } : await askText();
+  if (!res?.text?.trim()) return;
+  startGame(P, getProject, change, onDone, res);
+}
+
+async function askText() {
   const ta = h('textarea.inp.qp-paste', { rows: 10, placeholder: 'Collez ici une transcription complète, un script sans noms, un dialogue…', 'aria-label': 'Texte à transformer en scénario' });
   const sent = h('input', { type: 'checkbox', checked: true });
   const res = await modal('Coller un texte', h('div', {},
@@ -23,7 +30,10 @@ export async function openPaste({ getProject, change, onDone }) {
     ta,
     h('label.check', {}, sent, h('span', {}, 'Couper en phrases (décochez si chaque ligne est déjà une réplique)'))),
   [{ label: 'Annuler', value: null }, { label: 'Commencer', primary: true, collect: () => ({ text: ta.value, bySentence: sent.checked }) }], { wide: true });
-  if (!res?.text?.trim()) return;
+  return res;
+}
+
+function startGame(P, getProject, change, onDone, res) {
   let created = 0;
   const items = applyNames(splitPasted(res.text, P, { bySentence: res.bySentence }), P, (n) => { created++; return addCharacter(P, n, { provisional: P.nameKind === 'provisoire' }); });
   if (created) change({ structural: true });

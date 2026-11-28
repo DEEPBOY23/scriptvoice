@@ -6,7 +6,7 @@ const NEXT = { scene: 'action', action: 'action', character: 'dialogue', paren: 
 const CYCLE = ['action', 'character', 'paren', 'dialogue', 'transition', 'scene'];
 const PLACEHOLDER = { scene: 'INT. LIEU — JOUR', action: 'Action…', character: 'PERSONNAGE', paren: '(indication)', dialogue: 'Réplique…', transition: 'COUPE FRANCHE :' };
 
-export function createEditor({ getProject, change, onFlag, onFocusType }) {
+export function createEditor({ getProject, change, onFlag, onFocusType, onPasteScript }) {
   const root = h('div.script', { role: 'textbox', 'aria-label': 'Scénario', 'aria-multiline': 'true' });
   let focusedId = null;
   let ac = null; // autocomplétion
@@ -29,6 +29,13 @@ export function createEditor({ getProject, change, onFlag, onFocusType }) {
     ta.addEventListener('blur', () => { setTimeout(() => { if (document.activeElement !== ta) { commitField(e, ta); closeAc(); } }, 120); });
     ta.addEventListener('input', () => onInput(e, ta));
     ta.addEventListener('keydown', (ev) => onKey(ev, e, ta));
+    // coller un script de plusieurs lignes : personnages et scènes reconnus
+    ta.addEventListener('paste', (ev) => {
+      const t = ev.clipboardData?.getData('text/plain') || '';
+      if (!onPasteScript || t.split('\n').filter(x => x.trim()).length < 2) return;
+      commitField(e, ta);
+      if (onPasteScript(e, t)) ev.preventDefault();
+    });
     const r = h('div.row', { class: `t-${e.type}${e.pending ? ' pending' : ''}${flags.length ? ' flagged' : ''}`, 'data-id': e.id },
       h('span.tlabel', { 'aria-hidden': 'true' }, TYPE_SHORT[e.type]),
       ta,
@@ -45,7 +52,7 @@ export function createEditor({ getProject, change, onFlag, onFocusType }) {
     const p = P();
     const keepFocus = focusedId && document.activeElement?.closest?.('.script') === root ? { id: focusedId, pos: document.activeElement.selectionStart } : null;
     root.replaceChildren(...p.elements.map(row));
-    if (!p.elements.length) root.append(h('div.empty-script', {}, h('p', {}, 'Page blanche.'), h('p.muted', {}, 'Tapez pour écrire, ou passez par « Enregistrer » pour improviser à voix haute.'),
+    if (!p.elements.length) root.append(h('div.empty-script', {}, h('p', {}, 'Page blanche.'), h('p.muted', {}, 'Tapez pour écrire, ou collez un script : les personnages sont reconnus en couleur.'),
       h('button.btn.primary', { onclick: () => { p.elements.push(el('scene', '')); change({ structural: true }); render(); focus(p.elements[0].id); } }, 'Commencer par une scène')));
     requestAnimationFrame(() => root.querySelectorAll('textarea').forEach(autosize));
     if (keepFocus) focus(keepFocus.id, keepFocus.pos);
