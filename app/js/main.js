@@ -352,12 +352,12 @@ function placeToolbar() {
 // ---------------------------------------------------------------------------
 // Onglet Enregistrer
 // « Qui parle ? » : attribuer soi-même chaque phrase d'un texte sans noms
-function pasteText(target, text) {
-  openPaste({ getProject: () => P, change, text, onDone: async (els) => {
+function pasteText(target, text, parsed = null) {
+  openPaste({ getProject: () => P, change, text, parsed, onDone: async (els) => {
     if (!els.length) return;
     const { elements: added } = insertTake(P, els, target);
     change({ structural: true }); await save();
-    pasteDraft = '';
+    pasteDraft = ''; pasteParsed = null; pasteExtra = []; pasteIgnore = [];
     toast(`Texte inséré : ${added.filter(e => e.type === 'character').length} répliques.`);
     readMode = false;
     if (curTab !== 'write') go(`#/p/${P.id}/write`); else renderTab();
@@ -415,79 +415,138 @@ function paintNames(back, text, names, col) {
   out.push(document.createTextNode(text.slice(i) + '\n'));
   back.replaceChildren(...out);
 }
+// Analyse modifiable : pour chaque réplique, on choisit qui parle ; une action peut devenir une réplique et inversement.
+function analysisEditor(parsed, onChange) {
+  const col = previewColor(parsed);
+  const names = () => [...new Set([...parsed.names, ...P.characters.map(c => c.name)].map(n => findCharacterByName(P, n)?.name || n.toUpperCase()))];
+  const ACTION = '__action';
+  const picker = (current, onPick, isAction = false) => {
+    const sel = h('select.inp.who-sel', { 'aria-label': 'Qui parle ?' },
+      h('option', { value: ACTION, selected: isAction }, isAction ? 'Action (personne ne parle)' : '→ En faire une action'),
+      names().map(n => h('option', { value: n, selected: !isAction && norm(n) === norm(current || '') }, isAction ? '→ Réplique de ' + n : n)),
+      h('option', { value: '__new' }, '+ Autre personnage…'));
+    sel.addEventListener('change', async () => {
+      let v = sel.value;
+      if (v === '__new') { v = (await modal('Nouveau personnage', h('input.inp', { name: 'n', placeholder: 'Prénom', autocomplete: 'off' }), [{ label: 'Annuler', value: null }, { label: 'OK', primary: true, collect: d => d.querySelector('[name=n]').value.trim() }])) || ''; if (!v) { sel.value = isAction ? ACTION : current; return; } }
+      onPick(v === ACTION ? null : v);
+    });
+    if (!isAction && current) setCharColor(sel, col(current) || findCharacterByName(P, current)?.color, findCharacterByName(P, current)?.color2);
+    return sel;
+  };
+  const els = parsed.elements;
+  const rows = [];
+  for (let k = 0; k < els.length; k++) {
+    const e = els[k];
+    if (e.type === 'scene') { rows.push(h('div.an-scene', {}, e.text.toUpperCase())); continue; }
+    if (e.type === 'transition') { rows.push(h('div.an-trans.muted', {}, e.text.toUpperCase())); continue; }
+    if (e.type === 'character') {
+      let j = k + 1; const body = [];
+      while (els[j] && (els[j].type === 'dialogue' || els[j].type === 'paren')) { body.push(els[j]); j++; }
+      const at = k, n = j - k;
+      const row = h('div.an-reply', {},
+        picker(e.name, (v) => {
+          if (v == null) els.splice(at, n, el('action', body.filter(b => b.type === 'dialogue').map(b => b.text).join(' ')));
+          else e.name = v;
+          onChange();
+        }),
+        h('div.an-text', {}, body.map(b => b.type === 'paren' ? h('i.muted', {}, `(${b.text}) `) : h('span', {}, b.text + ' '))));
+      setCharColor(row, col(e.name) || findCharacterByName(P, e.name)?.color, findCharacterByName(P, e.name)?.color2);
+      rows.push(row); k = j - 1; continue;
+    }
+    if (e.type === 'action') {
+      const at = k;
+      rows.push(h('div.an-action', {}, picker(null, (v) => { if (v) { els.splice(at, 1, el('character', '', { name: v, ext: '' }), el('dialogue', e.text.replace(/\n/g, ' '))); onChange(); } }, true), h('div.an-text.muted', {}, e.text)));
+      continue;
+    }
+  }
+  return h('div.an-list', {}, rows);
+}
+// Recalcule les totaux après une modification à la main
+function recount(parsed) {
+  parsed.names = [];
+  for (const e of parsed.elements) if (e.type === 'character' && !parsed.names.some(n => norm(n) === norm(e.name))) parsed.names.push(e.name);
+  parsed.replies = parsed.elements.filter(e => e.type === 'character').length;
+  parsed.scenes = parsed.elements.filter(e => e.type === 'scene').length;
+}
+let pasteParsed = null;   // dernière analyse (gardée si l'on change d'onglet)
 function renderPaste(c) {
   const target = targetPicker();
   const res = h('div.paste-res', { 'aria-live': 'polite' });
   const ta = h('textarea.inp.paste-ta', { rows: 12, value: pasteDraft, spellcheck: false, 'aria-label': 'Script à coller',
-    placeholder: 'Collez ou tapez votre script ici.\n\nPar exemple :\nINT. CAFÉ — JOUR\nLucas : T\'es en retard.\nEmma (souriante) : Comme d\'hab.' });
+    placeholder: 'Collez ou tapez votre script ici, puis touchez « Analyser ».\n\nPar exemple :\nINT. CAFÉ — JOUR\nLUCAS\nT\'es en retard.\nEMMA\nComme d\'hab.' });
   const back = h('div.inp.paste-ta.paste-hl', { 'aria-hidden': 'true' });
   const wrap = h('div.paste-wrap', {}, back, ta);
-  let parsed = null, t = null;
-  const paint = () => { if (parsed) paintNames(back, ta.value, parsed.names, previewColor(parsed)); else back.textContent = ta.value; back.scrollTop = ta.scrollTop; };
+  let parsed = pasteParsed && pasteParsed.text === ta.value ? pasteParsed : null;
+  const paint = () => { if (parsed) paintNames(back, ta.value, parsed.names, previewColor(parsed)); else back.textContent = ta.value + '\n'; back.scrollTop = ta.scrollTop; };
   ta.addEventListener('scroll', () => { back.scrollTop = ta.scrollTop; });
   new ResizeObserver(() => { back.style.height = ta.offsetHeight + 'px'; }).observe(ta);
-  const aiBtn = (label = 'Demander à l\'IA') => h('button.btn', { onclick: runAI, title: aiReady() ? `Avec ${PROVIDERS[aiConf().provider].label}` : 'Régler une IA dans les réglages' }, icon('spark', 16), h('span', {}, label));
+  const aiBtn = (label = 'Analyser avec l\'IA') => h('button.btn', { onclick: runAI, title: aiReady() ? `Avec ${PROVIDERS[aiConf().provider].label}` : 'Régler une IA dans les réglages' }, icon('spark', 16), h('span', {}, label));
+  const analyse = () => {
+    const txt = ta.value.trim();
+    if (!txt) return toast('Collez d\'abord un texte.');
+    parsed = pasteParse(txt); parsed.text = ta.value; pasteParsed = parsed;
+    show();
+    res.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
   async function runAI() {
     if (!aiReady()) { openSettings.aiOpen = true; return openSettings(); }
-    const txt = ta.value.trim(); if (!txt) return;
-    res.replaceChildren(h('div.paste-help', {}, h('p', {}, h('b', {}, 'L\'IA remet votre texte en forme…'), h('span.muted', {}, ` (${PROVIDERS[aiConf().provider].label})`)), h('div.spin')));
+    const txt = ta.value.trim(); if (!txt) return toast('Collez d\'abord un texte.');
+    res.replaceChildren(h('div.paste-help', {}, h('p', {}, h('b', {}, 'L\'IA analyse votre texte…'), h('span.muted', {}, ` (${PROVIDERS[aiConf().provider].label})`)), h('div.spin')));
     try {
-      const out = await aiFormat(txt, [...new Set([...P.characters.map(x => x.name), ...pasteExtra])]);
+      const out = await aiFormat(txt, [...new Set([...P.characters.map(x => x.name), ...pasteExtra, ...listedNames(txt)])]);
       if (!out) throw new Error('réponse vide');
-      pasteOrig = txt; ta.value = out; upd();
-      toast('Texte remis en forme par l\'IA : vérifiez l\'aperçu avant d\'ajouter.');
-    } catch (e) { toast('IA : ' + e.message, { kind: 'err', ms: 7000 }); upd(); }
+      pasteOrig = txt; ta.value = out; pasteDraft = out; analyse();
+      toast('Texte remis en forme par l\'IA : vérifiez qui parle avant d\'ajouter.');
+    } catch (e) { toast('IA : ' + e.message, { kind: 'err', ms: 7000 }); show(); }
   }
-  const upd = () => {
-    pasteDraft = ta.value;
-    const txt = ta.value.trim();
-    if (!txt) { parsed = null; paint(); pasteOrig = null; res.replaceChildren(h('div.paste-help', {},
-      h('p', {}, h('b', {}, 'Comment ça marche ? '), 'Collez ou tapez un script. Les noms des personnages sont reconnus tout seuls et surlignés dans leur couleur.'),
-      h('ul.small.muted', {}, h('li', {}, '« LUCAS : réplique » ou « Lucas : réplique »'), h('li', {}, 'Le nom seul sur sa ligne, la réplique en dessous'), h('li', {}, '« Personnages : Lucas, Emma » en première ligne pour donner la liste'), h('li', {}, '« INT. CAFÉ — JOUR » ou « Scène 2 » pour une nouvelle scène'), h('li', {}, '« (souriant) » pour une indication de jeu')),
-      h('p.small.muted', {}, 'Un nom n\'est pas reconnu ? Ajoutez-le à la main. Texte sans noms (roman, transcription) ? Jeu « Qui parle ? » ou bouton IA.'))); return; }
-    parsed = pasteParse(txt);
+  const btnBar = () => h('div.paste-btns', {},
+    h('button.btn.primary', { onclick: analyse }, icon('search', 16), h('span', {}, parsed ? 'Relancer l\'analyse' : 'Analyser : qui parle ?')),
+    aiBtn(),
+    pasteOrig ? h('button.btn.small.ghost', { onclick: () => { ta.value = pasteOrig; pasteDraft = pasteOrig; pasteOrig = null; parsed = pasteParsed = null; show(); } }, icon('undo', 14), h('span', {}, 'Texte d\'origine')) : null);
+  function show() {
     paint();
-    const col = previewColor(parsed);
-    const isNew = (n) => !findCharacterByName(P, n);
-    const addName = h('form.addname', { onsubmit: (e) => { e.preventDefault(); const v = e.target.querySelector('input').value.trim(); if (!v) return; pasteExtra.push(v); pasteIgnore = pasteIgnore.filter(x => norm(x) !== norm(v)); upd(); } },
-      h('input.inp', { placeholder: 'Ajouter un nom…', 'aria-label': 'Ajouter un nom de personnage', autocomplete: 'off' }), h('button.btn.small', { type: 'submit' }, icon('plus', 14), h('span', {}, 'Nom')));
-    const chips = h('div.chips', {}, parsed.names.map(n => { const ch = h('span.chip.pchip', {}, h('i.dot'), findCharacterByName(P, n)?.name || n.toUpperCase(), isNew(n) ? h('small.muted', {}, 'nouveau') : null,
-      h('button.chip-x', { title: 'Ce n\'est pas un personnage', 'aria-label': `${n} n'est pas un personnage`, onclick: () => { pasteIgnore.push(n); pasteExtra = pasteExtra.filter(x => norm(x) !== norm(n)); upd(); } }, icon('x', 12))); setCharColor(ch, col(n), findCharacterByName(P, n)?.color2); return ch; }), addName);
-    const quiParle = h('button.btn', { onclick: () => pasteText({ where: target.value }, txt) }, icon('users', 16), h('span', {}, parsed.names.length ? 'Corriger qui parle' : 'Jouer à « Qui parle ? »'));
-    const undoAI = pasteOrig ? h('button.btn.small.ghost', { onclick: () => { ta.value = pasteOrig; pasteOrig = null; upd(); } }, icon('undo', 14), h('span', {}, 'Revenir au texte d\'origine')) : null;
-    if (!parsed.names.length) {
-      res.replaceChildren(...[h('div.paste-none', {},
-        h('p', {}, h('b', {}, 'Aucun nom de personnage trouvé dans ce texte.')),
-        h('p.small.muted', {}, 'Ajoutez les noms à la main ci-dessous, ou laissez faire le jeu « Qui parle ? » (sans IA) ou l\'IA.'),
-        chips,
-        h('div.paste-btns', {}, h('button.btn.primary', { onclick: () => pasteText({ where: target.value }, txt) }, icon('users', 16), h('span', {}, 'Jouer à « Qui parle ? »')), aiBtn(), undoAI))].filter(Boolean));
+    const txt = ta.value.trim();
+    if (!txt || !parsed) {
+      res.replaceChildren(...[btnBar(), h('div.paste-help', {},
+        h('p', {}, h('b', {}, 'Comment ça marche ? '), 'Collez votre script, puis touchez « Analyser ». L\'appli repère qui parle (surtout si vous avez déjà mis les noms), surligne les noms dans leur couleur, et vous laisse tout corriger avant d\'ajouter.'),
+        h('ul.small.muted', {}, h('li', {}, 'Le nom seul sur sa ligne, la réplique en dessous'), h('li', {}, '« LUCAS : réplique » ou « Lucas : réplique »'), h('li', {}, '« Personnages : Lucas, Emma » en première ligne pour donner la liste'), h('li', {}, '« INT. CAFÉ — JOUR » pour une nouvelle scène · « (souriant) » pour une indication')),
+        txt && pasteParsed && !parsed ? h('p.small.warn-text', {}, 'Le texte a changé depuis la dernière analyse : relancez-la.') : null)].filter(Boolean));
       return;
     }
+    const col = previewColor(parsed);
+    const isNew = (n) => !findCharacterByName(P, n);
+    const redo = () => { parsed = pasteParse(ta.value.trim()); parsed.text = ta.value; pasteParsed = parsed; show(); };
+    const addName = h('form.addname', { onsubmit: (e) => { e.preventDefault(); const v = e.target.querySelector('input').value.trim(); if (!v) return; pasteExtra.push(v); pasteIgnore = pasteIgnore.filter(x => norm(x) !== norm(v)); redo(); } },
+      h('input.inp', { placeholder: 'Ajouter un nom…', 'aria-label': 'Ajouter un nom de personnage', autocomplete: 'off' }), h('button.btn.small', { type: 'submit' }, icon('plus', 14), h('span', {}, 'Nom')));
+    const chips = h('div.chips', {}, parsed.names.map(n => { const ch = h('span.chip.pchip', {}, h('i.dot'), findCharacterByName(P, n)?.name || n.toUpperCase(), isNew(n) ? h('small.muted', {}, 'nouveau') : null,
+      h('button.chip-x', { title: 'Ce n\'est pas un personnage', 'aria-label': `${n} n'est pas un personnage`, onclick: () => { pasteIgnore.push(n); pasteExtra = pasteExtra.filter(x => norm(x) !== norm(n)); redo(); } }, icon('x', 12))); setCharColor(ch, col(n), findCharacterByName(P, n)?.color2); return ch; }), addName);
+    const add = () => insertScript(parsed, { where: target.value });
     res.replaceChildren(...[
+      btnBar(),
       h('div.paste-sum', {},
-        h('p', {}, h('b', {}, `${parsed.names.length} personnage${parsed.names.length > 1 ? 's' : ''} trouvé${parsed.names.length > 1 ? 's' : ''}`), h('span.muted', {}, ` · ${parsed.replies} réplique${parsed.replies > 1 ? 's' : ''} · ${parsed.scenes} scène${parsed.scenes > 1 ? 's' : ''}`)),
+        h('p', {}, h('b', {}, parsed.names.length ? `${parsed.names.length} personnage${parsed.names.length > 1 ? 's' : ''}` : 'Aucun personnage trouvé'), h('span.muted', {}, ` · ${parsed.replies} réplique${parsed.replies > 1 ? 's' : ''} · ${parsed.scenes} scène${parsed.scenes > 1 ? 's' : ''}`)),
         chips,
-        h('p.small.muted', {}, 'Touchez ✕ si ce n\'est pas un personnage. Un nom manque ? Ajoutez-le.')),
-      h('p.small.muted', {}, 'Aperçu :'),
-      scriptPreview(parsed),
-      parsed.dashLines ? h('p.small.warn-text', {}, `${parsed.dashLines} passage(s) avec tirets sans nom : ils seront mis en action. « Qui parle ? » ou l'IA peuvent les attribuer.`) : null,
+        h('p.small.muted', {}, parsed.names.length ? '✕ si ce n\'est pas un personnage · « + Nom » s\'il en manque un (puis l\'analyse se relance).' : 'Ajoutez les noms à la main, ou utilisez le jeu « Qui parle ? » ou l\'IA.')),
+      parsed.elements.length ? h('div.an-box', {},
+        h('div.an-head', {}, h('b', {}, 'Qui parle ?'), h('span.small.muted', {}, ' Changez le personnage d\'une réplique, ou transformez une ligne en action / en réplique.')),
+        analysisEditor(parsed, () => { recount(parsed); show(); })) : null,
       h('label.fld-l', {}, h('span', {}, 'Ajouter'), target),
       h('div.paste-btns', {},
-        h('button.btn.primary', { onclick: () => insertScript(parsed, { where: target.value }) }, icon('plus', 16), h('span', {}, 'Ajouter au scénario')),
-        quiParle, aiBtn('Améliorer avec l\'IA'), undoAI)].filter(Boolean));
-  };
-  ta.addEventListener('input', () => { if (parsed) paintNames(back, ta.value, parsed.names, previewColor(parsed)); else back.textContent = ta.value; clearTimeout(t); t = setTimeout(upd, 250); });
+        h('button.btn.primary', { disabled: !parsed.elements.length, onclick: add }, icon('plus', 16), h('span', {}, 'Ajouter au scénario')),
+        h('button.btn', { onclick: () => pasteText({ where: target.value }, ta.value.trim(), parsed) }, icon('users', 16), h('span', {}, parsed.names.length ? 'Corriger phrase par phrase (jeu)' : 'Jouer à « Qui parle ? »')))].filter(Boolean));
+  }
+  ta.addEventListener('input', () => { pasteDraft = ta.value; if (parsed) { parsed = null; show(); } else paint(); });
   c.replaceChildren(h('div.panel.paste', {},
     h('div.panel-head', {}, h('h2', {}, 'Coller un script'),
-      h('button.btn.small', { onclick: async () => { try { const x = await navigator.clipboard.readText(); if (x) { ta.value = x; upd(); } } catch { ta.focus(); toast('Touchez la zone de texte, puis « Coller ».'); } } }, icon('file', 14), h('span', {}, 'Coller depuis le presse-papiers'))),
+      h('button.btn.small', { onclick: async () => { try { const x = await navigator.clipboard.readText(); if (x) { ta.value = x; pasteDraft = x; parsed = null; show(); } } catch { ta.focus(); toast('Touchez la zone de texte, puis « Coller ».'); } } }, icon('file', 14), h('span', {}, 'Coller depuis le presse-papiers'))),
     wrap, res));
-  upd();
+  show();
 }
 async function insertScript(parsed, target) {
   const { elements, created } = materialize(parsed, P, (n) => addCharacter(P, n, { provisional: P.nameKind === 'provisoire' }));
   const { elements: added } = insertTake(P, elements, target);
   change({ structural: true }); await save();
-  pasteDraft = ''; pasteExtra = []; pasteIgnore = []; pasteOrig = null;
+  pasteDraft = ''; pasteExtra = []; pasteIgnore = []; pasteOrig = null; pasteParsed = null;
   toast(`Script ajouté : ${added.filter(e => e.type === 'character').length} répliques${created.length ? `, ${created.length} nouveau${created.length > 1 ? 'x' : ''} personnage${created.length > 1 ? 's' : ''}` : ''}.`);
   readMode = false;
   go(`#/p/${P.id}/write`);

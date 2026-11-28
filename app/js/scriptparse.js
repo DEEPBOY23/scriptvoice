@@ -71,6 +71,17 @@ function lowCue(l) {
   return { name: m[1].trim(), ext: EXT_RE.test(inner) ? inner.toUpperCase() : '', paren: inner && !EXT_RE.test(inner) ? inner : '' };
 }
 
+// Une ligne de dialogue contient presque toujours « je / tu / on / mon / ton… », un « ? » ou un « ! ».
+// Une didascalie (« IL COMMENCE À CRIER. », « LE TÉLÉPHONE SONNE. », « MARIUS SORT SON ARME. ») n'en a pas.
+const SPEECH_WORDS = /(^|[^\p{L}])(?:[jtm]['’]|y ?a\b|(?:je|tu|te|toi|moi|me|mon|ma|mes|ton|ta|tes|nous|vous|votre|vos|notre|nos|on|mec|hein|ouais|bah|ben|putain|merde|ok|okay|oui|non|salut|eh|ah|oh|man|wesh|frérot|gars|allez|viens|regarde|attends|écoute|ecoute|stp|svp)(?=$|[^\p{L}]))/iu;
+const looksSpoken = (l) => /[?!]/.test(l) || SPEECH_WORDS.test(l);
+function isStage(l, names) {
+  if (looksSpoken(l)) return false;
+  const k = norm(l);
+  if (names.some(n => { const x = nameKey(n); return x && (k.startsWith(x + ' ') || k.startsWith(x + ',')); })) return true;   // « MARIUS SORT SON ARME »
+  return /^(il|elle|ils|elles|le|la|les|l['’]|un|une|des|du|soudain|plus tard|regard|silence|noir|temps|pause|on entend)\b/i.test(norm(l).replace(/’/g, "'")) && /[.…]$/.test(l);
+}
+
 const isUpper = (s) => s === s.toUpperCase() && /[A-ZÀ-Þ]/.test(s);
 
 // Texte -> éléments. Les personnages sont désignés par `name` (créés seulement à l'insertion).
@@ -132,7 +143,7 @@ export function parseScript(text, project = { characters: [] }, { extra = [], ig
       speaker = lastName = null; continue;
     }
     if (header) { if (!out.length && !speaker) continue; speaker = null; out.push(el('scene', formatSceneHeading(l) || l.toUpperCase())); lastName = null; continue; }
-    if (TRANS_RE.test(l) && !cue(l)?.paren && (l.endsWith(':') || l.split(' ').length >= 2)) { out.push(el('transition', l.replace(/\.$/, ''))); speaker = lastName = null; continue; }
+    if (TRANS_RE.test(l) && !cue(l)?.paren && (l.endsWith(':') || l.split(' ').length >= 2 || /^(CUT|FIN|NOIR|COUPE)\.$/.test(l))) { out.push(el('transition', l.replace(/\.$/, ''))); speaker = lastName = null; continue; }
     // indication seule « (un temps) »
     const pm = l.match(/^\(([^()]{1,120})\)$/);
     if (pm) {
@@ -158,6 +169,18 @@ export function parseScript(text, project = { characters: [] }, { extra = [], ig
     if (dm && dotOk(dm[1]) && !ign.has(nameKey(dm[1]))) { speaker = null; say(dm[1], '', rows[i].pre || '', dm[2]); continue; }
     if (speaker && !italic) {
       const last = out[out.length - 1];
+      const known = [...out.filter(e => e.type === 'character').map(e => e.name), ...Object.keys(cueCount), ...Object.keys(count), ...project.characters.map(c => c.name), ...extra];
+      // 1re ligne sous le nom, courte, sans parole, suivie d'une vraie réplique : c'est une indication de jeu (« MARQUE UNE PAUSE. »)
+      if (last.type === 'character' && !looksSpoken(l) && l.split(/\s+/).length <= 5 && /\.$/.test(l) && !/…/.test(l)) {
+        const nx = rows[i + 1]?.l;
+        if (nx && looksSpoken(nx) && !cue(nx) && !lowCue(nx)) { out.push(el('paren', l.replace(/\.$/, '').toLowerCase())); continue; }
+      }
+      // ligne suivante sans parole : la réplique est finie, c'est une action
+      if (last.type === 'dialogue' && (TRANS_RE.test(l) || isStage(l, known))) {
+        speaker = null;
+        if (TRANS_RE.test(l)) { out.push(el('transition', l.replace(/\.$/, ''))); lastName = null; } else action(l);
+        continue;
+      }
       if (last.type === 'dialogue') last.text += ' ' + l; else out.push(el('dialogue', l));
       continue;
     }

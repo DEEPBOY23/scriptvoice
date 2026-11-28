@@ -553,3 +553,23 @@ body.names-color .cg.t-character .fld, body.names-color .cg .char-name, body.nam
 }
 .char-main { min-width: 0; }
 .swatches.pal { display: flex; flex-wrap: wrap; max-width: 380px; }
+.ac.ac-who { display: flex; flex-wrap: wrap; gap: 4px; max-width: min(92vw, 520px); }
+.ac-head { flex-basis: 100%; font: 600 11px var(--sans); color: var(--muted); padding: 4px 8px 2px; text-transform: uppercase; letter-spacing: .06em; }
+.ac-who .ac-item { border: 1px solid var(--line2); border-radius: 999px; padding: 7px 12px; }
+.ac-who .ac-item.cur { border-color: var(--ink2); background: var(--surface2); }
+
+/* ---- 1.8 : analyse modifiable (qui parle ?) ---- */
+.an-box { border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: grid; gap: 10px; background: var(--surface); }
+.an-list { display: grid; gap: 8px; max-height: 60vh; overflow: auto; padding-right: 4px; }
+.an-reply, .an-action { display: grid; grid-template-columns: 170px 1fr; gap: 10px; align-items: start; padding: 8px; border-radius: 10px; }
+.an-reply { background: color-mix(in srgb, var(--cc, var(--line)) 12%, transparent); border-left: 4px solid var(--cc, var(--line2)); }
+.an-reply.cg { border-image: linear-gradient(var(--cc), var(--cc2)) 1; }
+.an-action { border-left: 4px solid transparent; }
+.an-text { font: 13px/1.5 var(--mono); padding-top: 6px; overflow-wrap: anywhere; }
+.an-scene { font: 700 13px var(--mono); padding: 8px 4px 0; }
+.an-trans { font: 600 12px var(--mono); text-align: right; }
+.who-sel { min-height: 34px; padding: 4px 28px 4px 10px; font: 700 13px var(--mono); color: var(--cc-on-light, var(--ink)); }
+.an-action .who-sel { font: 500 12px var(--sans); color: var(--muted); }
+:root[data-theme="dark"] .who-sel { color: var(--cc-on-dark, var(--ink)); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .who-sel { color: var(--cc-on-dark, var(--ink)); } }
+@media (max-width: 600px) { .an-reply, .an-action { grid-template-columns: 1fr; gap: 4px; } .an-text { padding-top: 0; } }

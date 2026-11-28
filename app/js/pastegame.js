@@ -2,11 +2,12 @@
 import { h, icon, modal, toast, setCharColor } from './ui.js';
 import { prefs } from './store.js';
 import { addCharacter } from './model.js';
-import { splitPasted, applyNames, suggest, buildElements, stats } from './paste.js';
+import { splitPasted, applyNames, suggest, buildElements, stats, itemsFromParsed } from './paste.js';
+import { parseScript } from './scriptparse.js';
 
 const draftKey = (p) => 'paste:' + p.id;
 
-export async function openPaste({ getProject, change, onDone, text }) {
+export async function openPaste({ getProject, change, onDone, text, parsed }) {
   const P = getProject();
   const draft = prefs.get(draftKey(P));
   if (text) prefs.set(draftKey(P), null);
@@ -17,7 +18,7 @@ export async function openPaste({ getProject, change, onDone, text }) {
     if (v === 'resume') return play({ P, getProject, change, onDone, items: draft.items, start: draft.i || 0 });
     prefs.set(draftKey(P), null);
   }
-  const res = text ? { text, bySentence: true } : await askText();
+  const res = text ? { text, bySentence: true, parsed } : await askText();
   if (!res?.text?.trim()) return;
   startGame(P, getProject, change, onDone, res);
 }
@@ -35,7 +36,10 @@ async function askText() {
 
 function startGame(P, getProject, change, onDone, res) {
   let created = 0;
-  const items = applyNames(splitPasted(res.text, P, { bySentence: res.bySentence }), P, (n) => { created++; return addCharacter(P, n, { provisional: P.nameKind === 'provisoire' }); });
+  const add = (n) => { created++; return addCharacter(P, n, { provisional: P.nameKind === 'provisoire' }); };
+  // noms déjà présents dans le texte : on part de l'analyse (mêmes attributions que l'aperçu), le jeu sert à corriger
+  const parsed = res.parsed || parseScript(res.text, P);
+  const items = parsed.names.length ? itemsFromParsed(parsed, P, add, { bySentence: res.bySentence }) : applyNames(splitPasted(res.text, P, { bySentence: res.bySentence }), P, add);
   if (created) change({ structural: true });
   if (!items.some(i => i.kind === 'line')) { toast('Aucune phrase trouvée dans ce texte.'); return; }
   play({ P, getProject, change, onDone, items, start: 0 });

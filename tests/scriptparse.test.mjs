@@ -65,3 +65,13 @@ test('noms donnés à la main et noms refusés', () => {
   assert.deepEqual(parseScript("Lucas. Salut.\nEmma. Quoi ?", undefined, { extra: ['Lucas', 'Emma'] }).names, ['Lucas', 'Emma']);
   assert.deepEqual(parseScript("Lucas : salut\nParis : grande ville", undefined, { ignore: ['Paris'] }).names, ['Lucas']);
 });
+
+test('script en MAJUSCULES, nom seul sur sa ligne, sans lignes vides : didascalies séparées des répliques', () => {
+  const r = parseScript(`MARIUS\nCOMMENT ÇA NON ? FAIS PAS LE CON.\nMARIUS SORT SON ARME ET LE BRAQUE.\nDYLAN\nMAIS C'EST PAS LA… OUAIS, T'AS RAISON.\nIL TE FAUT DES MÉDOCS.\nMARIUS\nJE VEUX MA SAUCE !\nIL COMMENCE À CRIER.\nDYLAN\nMARQUE UNE PAUSE.\nT'ES VRAIMENT UNE MAUVAISE PERSONNE.\nLE TÉLÉPHONE SONNE.\nCUT.`);
+  assert.deepEqual(r.elements.map(e => e.type + (e.name ? ':' + e.name : '')), [
+    'character:MARIUS', 'dialogue', 'action',
+    'character:DYLAN', 'dialogue',
+    'character:MARIUS', 'dialogue', 'action',
+    'character:DYLAN', 'paren', 'dialogue', 'action', 'transition']);
+  assert.match(r.elements[4].text, /IL TE FAUT DES MÉDOCS/);   // « te » : c'est encore Dylan qui parle
+});

@@ -25,8 +25,8 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     const flags = (e.flags || []).filter(f => !f.resolved);
     const ta = h('textarea.fld', { rows: 1, spellcheck: e.type === 'action' || e.type === 'dialogue', lang: 'fr', placeholder: PLACEHOLDER[e.type], 'aria-label': TYPE_LABELS[e.type], autocapitalize: e.type === 'character' || e.type === 'scene' || e.type === 'transition' ? 'characters' : 'sentences' });
     ta.value = fieldValue(e);
-    ta.addEventListener('focus', () => { focusedId = e.id; root.querySelectorAll('.row.focus').forEach(r => r.classList.remove('focus')); r.classList.add('focus'); onFocusType?.(e.type); });
-    ta.addEventListener('blur', () => { setTimeout(() => { if (document.activeElement !== ta) { commitField(e, ta); closeAc(); } }, 120); });
+    ta.addEventListener('focus', () => { focusedId = e.id; root.querySelectorAll('.row.focus').forEach(r => r.classList.remove('focus')); r.classList.add('focus'); onFocusType?.(e.type); if (e.type === 'character' && e.charId) showAc(e, ta, true); });
+    ta.addEventListener('blur', () => { setTimeout(() => { if (document.activeElement !== ta) { commitField(e, ta); if (ac?.e === e) closeAc(); } }, 120); });
     ta.addEventListener('input', () => onInput(e, ta));
     ta.addEventListener('keydown', (ev) => onKey(ev, e, ta));
     // coller un script de plusieurs lignes : personnages et scènes reconnus
@@ -99,13 +99,16 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
   }
 
   // --- autocomplétion des personnages
-  function showAc(e, t) {
+  // all = true : en touchant un nom déjà attribué, on propose tous les personnages pour changer qui parle
+  function showAc(e, t, all = false) {
     const p = P();
-    const q = norm(t.value.replace(/\(.*$/, ''));
-    const list = p.characters.filter(c => !q || norm(c.name).startsWith(q) || (c.aliases || []).some(a => norm(a).startsWith(q))).slice(0, 6);
+    const q = all ? '' : norm(t.value.replace(/\(.*$/, ''));
+    const list = p.characters.filter(c => !q || norm(c.name).startsWith(q) || (c.aliases || []).some(a => norm(a).startsWith(q))).slice(0, all ? 20 : 6);
     closeAc();
-    if (!list.length || (list.length === 1 && norm(list[0].name) === q)) return;
-    ac = { e, t, list, sel: 0, box: h('div.ac', { role: 'listbox' }, list.map((c, i) => h('button.ac-item', { role: 'option', class: i === 0 ? 'sel' : '', onmousedown: (ev) => { ev.preventDefault(); pickAc(i); } }, h('i.dot', { style: { background: c.color } }), c.name))) };
+    if (!list.length || (!all && list.length === 1 && norm(list[0].name) === q) || (all && list.length < 2)) return;
+    const cur = list.findIndex(c => c.id === e.charId);
+    ac = { e, t, list, sel: Math.max(0, cur), box: h('div.ac', { role: 'listbox', class: all ? 'ac-who' : '' }, all ? h('div.ac-head', {}, 'Qui parle ? Touchez pour changer') : null,
+      list.map((c, i) => h('button.ac-item', { role: 'option', class: (i === Math.max(0, cur) ? 'sel ' : '') + (c.id === e.charId ? 'cur' : ''), onmousedown: (ev) => { ev.preventDefault(); pickAc(i); }, ontouchstart: (ev) => { ev.preventDefault(); pickAc(i); } }, h('i.dot', { style: { background: c.color2 ? `linear-gradient(135deg, ${c.color}, ${c.color2})` : c.color } }), c.name))) };
     t.closest('.row').append(ac.box);
   }
   function pickAc(i) {

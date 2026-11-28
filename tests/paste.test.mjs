@@ -59,3 +59,13 @@ test('« Il dit : viens » ne crée pas de personnage', () => {
   assert.deepEqual(p.characters.map(c => c.name), ['LUCAS', 'KARIM']);
   assert.equal(items[0].who, null);
 });
+
+test('jeu « Qui parle ? » : un script avec des noms part de l\'analyse (pas de mélange)', async () => {
+  const { parseScript } = await import('../app/js/scriptparse.js');
+  const { itemsFromParsed } = await import('../app/js/paste.js');
+  const p = newProject({ characters: [] });
+  const parsed = parseScript(`MARIUS\nTU ME PASSES LA SAUCE ?\nDYLAN\nNON.\nMARIUS\nPOURQUOI ? T'ES SÉRIEUX ?\nMARIUS SORT SON ARME.`, p);
+  const items = itemsFromParsed(parsed, p, (n) => addCharacter(p, n));
+  const name = (id) => id === 'action' ? 'action' : p.characters.find(c => c.id === id)?.name;
+  assert.deepEqual(items.filter(i => i.kind === 'line').map(i => name(i.who)), ['MARIUS', 'DYLAN', 'MARIUS', 'MARIUS', 'action']);
+});

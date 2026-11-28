@@ -1,6 +1,6 @@
 // Service worker : l'appli s'ouvre et fonctionne hors ligne (écriture, enregistrement, PDF).
 // La transcription (/api/) n'est jamais mise en cache : elle n'est disponible que si le PC répond.
-const VERSION = 'sv-1.7.0';
+const VERSION = 'sv-1.8.0';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/main.js', 'js/ui.js', 'js/store.js', 'js/model.js', 'js/editor.js', 'js/review.js',

@@ -121,3 +121,20 @@ export function stats(items, elements) {
   for (const it of items) if (it.kind === 'line' && it.who && it.who !== 'action') per[it.who] = (per[it.who] || 0) + it.text.split(/\s+/).length;
   return { phrases: items.filter(i => i.kind === 'line').length, repliques: elements.filter(e => e.type === 'character').length, words: per };
 }
+
+// Script déjà analysé (noms reconnus) -> éléments du jeu, déjà attribués : le jeu sert alors à corriger.
+export function itemsFromParsed(parsed, project, addChar, { bySentence = true } = {}) {
+  const items = [];
+  let seq = 0, para = 0, who = null;
+  const push = (o) => items.push({ id: 'i' + (seq++), who: null, auto: false, para, ...o });
+  for (const e of parsed.elements) {
+    if (e.type === 'scene') { push({ kind: 'scene', text: e.text }); para++; who = null; continue; }
+    if (e.type === 'character') { const c = findCharacterByName(project, e.name) || addChar(e.name); who = c?.id || null; para++; continue; }
+    if (e.type === 'paren') { push({ kind: 'paren', text: e.text }); continue; }
+    if (e.type === 'dialogue') { (bySentence ? sentencesOf(e.text) : [e.text]).forEach((s, k) => push({ kind: 'line', text: s, who, auto: !!who, newTurn: k === 0 })); continue; }
+    para++; who = null;
+    for (const t of String(e.text).split('\n')) if (t.trim()) push({ kind: 'line', text: t.trim(), who: 'action', auto: true, newTurn: true });
+    para++;
+  }
+  return items;
+}
