@@ -9,7 +9,7 @@ import { paginate } from './paginate.js';
 import { openPaste } from './pastegame.js';
 import { parseScript, materialize } from './scriptparse.js';
 import { aiConf, setAiConf, aiReady, aiFormat, aiTest, PROVIDERS } from './ai.js';
-import { photoStrip } from './photos.js';
+import { photoStrip, pickPhotos } from './photos.js';
 import { ideaBtn } from './ideas.js';
 import { syncDialog, receiveProjects, syncSummary, sendProjects } from './sync.js';
 
@@ -769,51 +769,141 @@ async function makePDF(opts) {
 }
 
 function renderExport(c) {
-  const sc = scenesOf(P).filter(s => s.id);
-  const o = { paper: P.settings.paperSize || 'A4', titlePage: true, sceneId: '', includeNotes: false, sceneNumbers: false, colorNames: prefs.get('exportColor', false), tintLines: prefs.get('exportTint', false) };
-  const opt = (k, label, input) => h('label.fld-l', {}, h('span', {}, label), input);
-  const chk = (k, label) => h('label.check', {}, h('input', { type: 'checkbox', checked: o[k], onchange: (e) => { o[k] = e.target.checked; upd(); } }), h('span', {}, label));
+  const L = (P.settings.layout ||= {});
+  L.title ||= {};
+  const T = L.title;
+  const o = { paper: P.settings.paperSize || 'A4', titlePage: L.titlePage ?? true, includeNotes: false, sceneNumbers: L.sceneNumbers ?? false, colorNames: prefs.get('exportColor', false), tintLines: prefs.get('exportTint', false) };
+  const opts = () => ({ ...o, sceneId: null, layout: L });
+  const save = () => { change({}); upd(); };
   const info = h('p.muted.small');
-  const upd = () => {
-    const els = o.sceneId ? P.elements.slice(...(s => [s.start, s.end + 1])(scenesOf(P).find(s => s.id === o.sceneId))) : P.elements;
-    const n = paginate(P, { elements: els, paper: o.paper }).pages.length + (o.titlePage ? 1 : 0);
+  const live = h('div.ex-live');
+  let view = null, liveT = 0, liveN = 0;
+  const refresh = () => { clearTimeout(liveT); liveT = setTimeout(async () => {
+    const my = ++liveN;
+    const [{ buildPDF }, { CanvasDoc, pagesView }] = await Promise.all([import('./pdf.js'), import('./pdfpreview.js')]);
+    const doc = buildPDF(CanvasDoc, { regular: 1, bold: 1, italic: 1 }, P, opts());
+    const v = await pagesView(doc, 'ex-pages');
+    if (my !== liveN) return;
+    const keep = view?.el.scrollTop || 0;
+    view?.stop(); view = v; live.replaceChildren(v.el); v.el.scrollTop = keep; v.start();
     const pend = reviewItems(P).length;
-    info.replaceChildren(`${n} page${n > 1 ? 's' : ''} · Courier Prime 12 pt · marges standard du scénario`, pend ? h('span.warn', {}, ` · ${pend} passage(s) non vérifié(s) : les suggestions non validées sont exclues.`) : '');
-  };
-  const name = () => `${slug(P.title)}${o.sceneId ? '-scene-' + (sc.findIndex(s => s.id === o.sceneId) + 1) : ''}${o.colorNames ? '-couleur' : ''}.pdf`;
-  const getBlob = async () => (await makePDF({ ...o, sceneId: o.sceneId || null })).output('blob');
+    info.replaceChildren(`${doc.pages.length} page${doc.pages.length > 1 ? 's' : ''} · Courier Prime ${L.size || 12} pt`, pend ? h('span.warn', {}, ` · ${pend} passage(s) non vérifié(s) : les suggestions non validées sont exclues.`) : '');
+  }, 180); };
+  const upd = refresh;
+  const name = () => `${slug(P.title)}${(L.skip || []).length ? '-extrait' : ''}${o.colorNames ? '-couleur' : ''}.pdf`;
+  const getBlob = async () => (await makePDF(opts())).output('blob');
   const canShare = !!navigator.canShare;
+  const dl = async () => { try { download(await getBlob(), name()); } catch (e) { toast('PDF impossible : ' + e.message, { kind: 'err' }); } };
+  const share = async () => {
+    try {
+      const f = new File([await getBlob()], name(), { type: 'application/pdf' });
+      if (navigator.canShare({ files: [f] })) navigator.share({ files: [f], title: P.title }).catch(() => {}); else download(f, name());
+    } catch (e) { toast('PDF impossible : ' + e.message, { kind: 'err' }); }
+  };
+  const full = async () => {
+    try {
+      const [{ buildPDF }, { CanvasDoc, showPreview }] = await Promise.all([import('./pdf.js'), import('./pdfpreview.js')]);
+      showPreview(buildPDF(CanvasDoc, { regular: 1, bold: 1, italic: 1 }, P, opts()), { title: P.title || 'Aperçu', onDownload: dl, onShare: canShare ? share : null });
+    } catch (e) { toast('Aperçu impossible : ' + e.message, { kind: 'err' }); }
+  };
+
+  // petits contrôles
+  const opt = (label, input) => h('label.fld-l', {}, h('span', {}, label), input);
+  const seg = (list, get, set) => { const s = h('div.seg.small', {}, list.map(([v, l]) => h('button', { type: 'button', class: get() === v ? 'on' : '', onclick: (e) => { set(v); s.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === e.currentTarget)); save(); } }, l))); return s; };
+  const chk = (label, get, set) => h('label.check', {}, h('input', { type: 'checkbox', checked: !!get(), onchange: (e) => { set(e.target.checked); save(); } }), h('span', {}, label));
+  const txt = (ph, get, set, rows) => h(rows ? 'textarea.inp' : 'input.inp', { rows, value: get() || '', placeholder: ph, 'aria-label': ph, oninput: (e) => { set(e.target.value); save(); } });
+  const sect = (title, open, ...kids) => h('details.ex-sec', { open }, h('summary', {}, h('span', {}, title), icon('down', 16)), h('div.form', {}, ...kids));
+
+  // 1. Scènes : cocher / ranger / saut de page
+  const sceneBox = h('div.ex-scenes');
+  const drawScenes = () => {
+    const sc = scenesOf(P);
+    const ids = sc.filter(s => s.id).map(s => s.id);
+    const pos = new Map((L.order || []).map((id, i) => [id, i]));
+    const list = sc.map((s, i) => ({ s, i, k: s.id == null ? -1 : pos.has(s.id) ? pos.get(s.id) : 1e6 + i })).sort((a, b) => a.k - b.k).map(x => x.s);
+    const skip = new Set(L.skip || []), brk = new Set(L.breaks || []);
+    const num = Object.fromEntries(ids.map((id, i) => [id, i + 1]));
+    const move = (id, d) => { const ord = list.filter(s => s.id).map(s => s.id); const k = ord.indexOf(id), j = k + d; if (j < 0 || j >= ord.length) return; [ord[k], ord[j]] = [ord[j], ord[k]]; L.order = ord; drawScenes(); save(); };
+    const toggle = (set, key, id) => { set.has(id) ? set.delete(id) : set.add(id); L[key] = [...set]; drawScenes(); save(); };
+    const moved = (L.order || []).some((id, i) => ids[i] !== id);
+    sceneBox.replaceChildren(
+      h('div.ex-sc-top', {},
+        h('span.small.muted', {}, `${list.filter(s => !skip.has(s.id ?? '_pre')).length} / ${list.length} dans le PDF`),
+        h('button.btn.small', { type: 'button', onclick: () => { L.skip = skip.size ? [] : list.map(s => s.id ?? '_pre'); drawScenes(); save(); } }, skip.size ? 'Tout cocher' : 'Tout décocher'),
+        moved ? h('button.btn.small', { type: 'button', onclick: () => { L.order = []; drawScenes(); save(); } }, 'Ordre du scénario') : null),
+      ...list.map((s, i) => {
+        const key = s.id ?? '_pre', off = skip.has(key);
+        return h('div.ex-sc', { class: off ? 'off' : '' },
+          h('label.ex-sc-l', {}, h('input', { type: 'checkbox', checked: !off, onchange: () => toggle(skip, 'skip', key) }),
+            h('span.ex-sc-n', {}, s.id ? String(num[s.id]) : '·'), h('span.ex-sc-h', {}, s.heading)),
+          s.id ? h('button.icon-btn.ex-brk', { type: 'button', class: brk.has(s.id) || L.sceneNewPage ? 'on' : '', disabled: !!L.sceneNewPage, title: 'Commencer cette scène sur une nouvelle page', 'aria-label': 'Nouvelle page avant cette scène', 'aria-pressed': brk.has(s.id) ? 'true' : 'false', onclick: () => toggle(brk, 'breaks', s.id) }, icon('file', 15)) : null,
+          s.id ? h('button.icon-btn', { type: 'button', disabled: i <= (list[0].id ? 0 : 1), title: 'Monter', 'aria-label': 'Monter la scène', onclick: () => move(s.id, -1) }, '↑') : null,
+          s.id ? h('button.icon-btn', { type: 'button', disabled: i === list.length - 1, title: 'Descendre', 'aria-label': 'Descendre la scène', onclick: () => move(s.id, 1) }, '↓') : null);
+      }),
+      h('p.small.muted', {}, 'Le scénario n\'est pas modifié : seul le PDF suit cet ordre. ', icon('file', 12), ' = la scène commence sur une nouvelle page.'));
+  };
+  drawScenes();
+
+  // logo de la page de titre
+  const logoBox = h('div.ex-logo');
+  const drawLogo = () => logoBox.replaceChildren(T.logo
+    ? h('div.row-btns', {}, h('img', { src: T.logo.src, alt: 'Logo', class: 'ex-logo-img' }), h('button.btn.small', { type: 'button', onclick: () => { delete T.logo; drawLogo(); save(); } }, 'Retirer'))
+    : h('button.btn.small', { type: 'button', onclick: async () => {
+      const [ph] = await pickPhotos({ multiple: false }); if (!ph) return;
+      const im = await new Promise(r => { const i = new Image(); i.onload = () => r(i); i.src = ph.src; });
+      T.logo = { src: ph.src, w: im.naturalWidth, h: im.naturalHeight }; drawLogo(); save();
+    } }, icon('camera', 14), h('span', {}, 'Ajouter un logo ou une photo')));
+  drawLogo();
+
+  const tint = h('label.check', { hidden: !o.colorNames }, h('input', { type: 'checkbox', checked: o.tintLines, onchange: (e) => { o.tintLines = e.target.checked; prefs.set('exportTint', o.tintLines); upd(); } }), h('span', {}, 'Surligner aussi les répliques dans la couleur du personnage'));
+
   c.replaceChildren(h('div.panel.export', {},
     h('h2', {}, 'Export PDF'),
-    h('div.grid2', {},
-      h('div.form', {},
-        opt('paper', 'Format', h('div.seg.small', {}, ['A4', 'Letter'].map(x => h('button', { class: o.paper === x ? 'on' : '', onclick: (e) => { o.paper = x; P.settings.paperSize = x; change({}); e.currentTarget.parentElement.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === e.currentTarget)); upd(); } }, x === 'A4' ? 'A4' : 'US Letter')))),
-        opt('sceneId', 'Contenu', h('select.inp', { onchange: (e) => { o.sceneId = e.target.value; upd(); } }, h('option', { value: '' }, 'Scénario intégral'), sc.map((s, i) => h('option', { value: s.id }, `Scène ${i + 1} — ${s.heading}`)))),
-        chk('titlePage', 'Page de titre'),
-        h('div.titlefields', {},
-          h('input.inp', { value: P.author || '', placeholder: 'Auteur', 'aria-label': 'Auteur', onchange: (e) => { P.author = e.target.value; change({}); } }),
-          h('textarea.inp', { rows: 2, value: P.contact || '', placeholder: 'Contact (facultatif, en bas de la page de titre)', 'aria-label': 'Contact', onchange: (e) => { P.contact = e.target.value; change({}); } })),
-        opt('colorNames', 'Couleurs', (() => {
-          const tint = h('label.check', { hidden: !o.colorNames }, h('input', { type: 'checkbox', checked: o.tintLines, onchange: (e) => { o.tintLines = e.target.checked; prefs.set('exportTint', o.tintLines); } }), h('span', {}, 'Surligner aussi les répliques dans la couleur du personnage'));
-          const seg = h('div.seg.small', {}, [[false, 'Noir et blanc'], [true, 'En couleur']].map(([v, l]) => h('button', { class: o.colorNames === v ? 'on' : '', onclick: (e) => { o.colorNames = v; prefs.set('exportColor', v); seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === e.currentTarget)); tint.hidden = !v; } }, l)));
-          return h('div.form', {}, seg, tint, h('p.small.muted.colornote', {}, 'En couleur : noms des personnages dans leur couleur (dégradés compris). Les couleurs trop claires pour le papier sont assombries pour rester lisibles.'));
-        })()),
-        chk('sceneNumbers', 'Numéros de scène'),
-        chk('includeNotes', 'Ajouter mes notes de réalisation (section séparée, en fin de document)'),
-        info,
-        h('div.row-btns', {},
-          h('button.btn.primary', { onclick: async () => { try { download(await getBlob(), name()); } catch (e) { toast('PDF impossible : ' + e.message, { kind: 'err' }); } } }, icon('download', 16), h('span', {}, 'Télécharger le PDF')),
-          h('button.btn', { onclick: async () => { const w = window.open('', '_blank'); const u = URL.createObjectURL(await getBlob()); if (w) w.location = u; else location.href = u; } }, 'Aperçu'),
-          canShare ? h('button.btn', { onclick: async () => {
-            const f = new File([await getBlob()], name(), { type: 'application/pdf' });
-            if (navigator.canShare({ files: [f] })) navigator.share({ files: [f], title: P.title }).catch(() => {}); else download(f, name());
-          } }, icon('share', 16), h('span', {}, 'Envoyer aux acteurs')) : null)),
-      h('div.form', {},
-        h('h3', {}, 'Autres formats'),
-        h('button.btn', { onclick: () => download(new Blob([toFountain(P)], { type: 'text/plain;charset=utf-8' }), slug(P.title) + '.fountain') }, icon('download', 16), h('span', {}, 'Fountain (.fountain)')),
-        h('button.btn', { onclick: () => sendProjects([P]) }, icon('sync', 16), h('span', {}, 'Envoyer ce projet sur un autre appareil')),
-        h('button.btn', { onclick: backup }, icon('download', 16), h('span', {}, 'Sauvegarde complète (.svproj)')),
-))));
+    h('div.ex-grid', {},
+      h('div.ex-opts', {},
+        h('div.form', {},
+          opt('Format', seg([['A4', 'A4'], ['Letter', 'US Letter']], () => o.paper, (v) => { o.paper = v; P.settings.paperSize = v; })),
+          opt('Couleurs', h('div.form', {}, seg([[false, 'Noir et blanc'], [true, 'En couleur']], () => o.colorNames, (v) => { o.colorNames = v; prefs.set('exportColor', v); tint.hidden = !v; }), tint))),
+        sect('Scènes : choisir et ranger', true, sceneBox),
+        sect('Mise en page du texte', false,
+          opt('Style', seg([['film', 'Cinéma (noms au centre)'], ['stage', 'Théâtre (noms à gauche)']], () => L.style || 'film', (v) => { L.style = v; })),
+          opt('Taille du texte', seg([[10, '10'], [11, '11'], [12, '12'], [13, '13'], [14, '14']], () => L.size || 12, (v) => { L.size = v; })),
+          opt('Interligne', seg([[1, 'Simple'], [1.25, '1,25'], [1.5, '1,5'], [2, 'Double']], () => L.spacing || 1, (v) => { L.spacing = v; })),
+          opt('Marges', seg([['narrow', 'Étroites'], ['std', 'Standard'], ['wide', 'Larges']], () => L.margins || 'std', (v) => { L.margins = v; })),
+          chk('Numéros de scène dans la marge', () => o.sceneNumbers, (v) => { o.sceneNumbers = L.sceneNumbers = v; }),
+          h('p.small.muted', {}, 'Standard = format habituel d\'un scénario (Courier 12, une page ≈ une minute).')),
+        sect('Sauts de page', false,
+          chk('Chaque scène commence sur une nouvelle page', () => L.sceneNewPage, (v) => { L.sceneNewPage = v; drawScenes(); }),
+          chk('Ne jamais couper une réplique entre deux pages', () => L.keepSpeech, (v) => { L.keepSpeech = v; }),
+          h('p.small.muted', {}, 'Pour une scène précise : touchez ', icon('file', 12), ' à côté d\'elle dans « Scènes ».')),
+        sect('Page de titre', false,
+          chk('Mettre une page de titre', () => o.titlePage, (v) => { o.titlePage = L.titlePage = v; }),
+          txt('Titre (par défaut : nom du projet)', () => T.text, (v) => { T.text = v; }),
+          txt('Sous-titre (ex. Épisode 1 — 2e version)', () => T.subtitle, (v) => { T.subtitle = v; }),
+          h('div.ex-two', {}, txt('Mention (Écrit par)', () => T.credit, (v) => { T.credit = v || undefined; }),
+            h('input.inp', { value: P.author || '', placeholder: 'Auteur', 'aria-label': 'Auteur', oninput: (e) => { P.author = e.target.value; save(); } })),
+          txt('Date ou version (ex. Version du 28 novembre)', () => T.date, (v) => { T.date = v; }),
+          h('textarea.inp', { rows: 2, value: P.contact || '', placeholder: 'Contact (en bas à gauche)', 'aria-label': 'Contact', oninput: (e) => { P.contact = e.target.value; save(); } }),
+          opt('Place du titre', seg([['middle', 'Au milieu'], ['top', 'En haut']], () => T.pos || 'middle', (v) => { T.pos = v; })),
+          logoBox),
+        sect('En-têtes et bas de page', false,
+          opt('Numéro de page', seg([['tr', 'En haut à droite'], ['bc', 'En bas au centre'], ['none', 'Aucun']], () => L.pageNum || 'tr', (v) => { L.pageNum = v; })),
+          chk('Numéroter aussi la 1re page', () => L.numFirst, (v) => { L.numFirst = v; }),
+          txt('Texte en haut des pages (ex. titre)', () => L.header, (v) => { L.header = v; }),
+          txt('Texte en bas des pages (ex. Confidentiel)', () => L.footer, (v) => { L.footer = v; })),
+        h('div.form', {},
+          h('label.check', {}, h('input', { type: 'checkbox', checked: o.includeNotes, onchange: (e) => { o.includeNotes = e.target.checked; upd(); } }), h('span', {}, 'Ajouter mes notes de réalisation (en fin de document)')),
+          info,
+          h('div.row-btns', {},
+            h('button.btn.primary', { onclick: dl }, icon('download', 16), h('span', {}, 'Télécharger le PDF')),
+            h('button.btn', { onclick: full }, icon('file', 16), h('span', {}, 'Aperçu plein écran')),
+            canShare ? h('button.btn', { onclick: share }, icon('share', 16), h('span', {}, 'Envoyer aux acteurs')) : null)),
+        h('div.form.ex-other', {},
+          h('h3', {}, 'Autres formats'),
+          h('button.btn', { onclick: () => download(new Blob([toFountain(P)], { type: 'text/plain;charset=utf-8' }), slug(P.title) + '.fountain') }, icon('download', 16), h('span', {}, 'Fountain (.fountain)')),
+          h('button.btn', { onclick: () => sendProjects([P]) }, icon('sync', 16), h('span', {}, 'Envoyer ce projet sur un autre appareil')),
+          h('button.btn', { onclick: backup }, icon('download', 16), h('span', {}, 'Sauvegarde complète (.svproj)')))),
+      h('div.ex-side', {}, h('div.ex-side-h', {}, h('b', {}, 'Aperçu'), h('button.btn.small', { type: 'button', onclick: full }, 'Plein écran')), live))));
   upd();
 }
 

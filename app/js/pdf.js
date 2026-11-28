@@ -1,8 +1,19 @@
 // Rendu PDF via jsPDF, à partir de la pagination maison. Courier Prime 12 pt embarquée.
-import { paginate, lineX, TOP, LINE, PAPER, wrap } from './paginate.js';
+import { paginate, lineX, LINE, PAPER, wrap } from './paginate.js';
 import { sceneElements, scenesOf, readableOn, hexToRgb } from './model.js';
 
 const BASE = 0.125; // décalage de la ligne de base dans une ligne de 1/6"
+
+// Scènes choisies et rangées pour l'export (layout.order = ordre voulu, layout.skip = scènes retirées).
+// Le scénario lui-même n'est pas modifié. Renvoie aussi le numéro d'origine de chaque scène.
+export function arrangeElements(p, layout = {}) {
+  const sc = scenesOf(p), skip = new Set(layout.skip || []);
+  const sceneNoOf = {}; sc.filter(s => s.id).forEach((s, i) => { sceneNoOf[s.id] = i + 1; });
+  const pos = new Map((layout.order || []).map((id, i) => [id, i]));
+  const ordered = sc.map((s, i) => ({ s, k: s.id == null ? -1 : pos.has(s.id) ? pos.get(s.id) : 1e6 + i })).sort((a, b) => a.k - b.k).map(x => x.s);
+  const elements = ordered.filter(s => !skip.has(s.id ?? '_pre')).flatMap(s => p.elements.slice(s.start, s.end + 1));
+  return { elements, sceneNoOf, partial: skip.size > 0 };
+}
 
 export function buildPDF(JsPDF, fonts, p, opts = {}) {
   const {
@@ -14,15 +25,17 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
     boldHeadings = true,
     colorNames = false,         // version couleur : noms des personnages dans leur couleur (dégradé possible)
     tintLines = false,          // + répliques surlignées dans la couleur du personnage
+    layout = null,              // mise en page choisie (taille, marges, ordre des scènes, titre, en-têtes…)
   } = opts;
+  const L = layout || {}, T = L.title || {};
   const ink2For = Object.fromEntries((p.characters || []).filter(c => c.color2).map(c => [c.id, hexToRgb(readableOn(c.color2, '#ffffff', 3.2))]));
   const tintFor = Object.fromEntries((p.characters || []).map(c => [c.id, hexToRgb(c.color || '#cccccc').map(v => Math.round(v + (255 - v) * 0.8))]));
-  const CW = 0.1; // Courier 12 pt : 1/10 de pouce par caractère
   // couleur lisible sur papier blanc (un personnage « blanc » sort en gris foncé)
   const inkFor = Object.fromEntries((p.characters || []).map(c => [c.id, hexToRgb(readableOn(c.color || '#000000', '#ffffff', 3.2))]));
-  const elements = sceneId ? sceneElements(p, sceneId) : p.elements;
-  const { pages } = paginate(p, { elements, paper, sceneNumbers, boldHeadings });
+  const arr = sceneId ? { elements: sceneElements(p, sceneId) } : layout ? arrangeElements(p, L) : { elements: p.elements };
+  const { pages, geo: G } = paginate(p, { elements: arr.elements, paper, sceneNumbers, boldHeadings, layout: L, sceneNoOf: arr.sceneNoOf });
   const P = PAPER[paper];
+  const CW = G.cw, FS = G.size, base = BASE * G.line / LINE;
   const doc = new JsPDF({ unit: 'in', format: paper === 'A4' ? 'a4' : 'letter', compress: true });
   doc.addFileToVFS('CP-R.ttf', fonts.regular); doc.addFont('CP-R.ttf', 'CourierPrime', 'normal');
   doc.addFileToVFS('CP-B.ttf', fonts.bold); doc.addFont('CP-B.ttf', 'CourierPrime', 'bold');
@@ -32,12 +45,13 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
   if (hasBI) { doc.addFileToVFS('CP-BI.ttf', fonts.boldItalic); doc.addFont('CP-BI.ttf', 'CourierPrime', 'bolditalic'); }
   const style = (bold, italic) => italic && (bold ? hasBI : hasI) ? (bold ? 'bolditalic' : 'italic') : bold ? 'bold' : 'normal';
   doc.setFont('CourierPrime', 'normal');
-  doc.setFontSize(12);
+  doc.setFontSize(FS);
   doc.setProperties({ title: p.title || 'Scénario', author: p.author || '', creator: 'SCRIPTVOICE' });
 
   let first = true;
   const nextPage = () => { if (!first) doc.addPage(); first = false; };
-  const at = (row) => TOP + row * LINE + BASE;
+  const at = (row) => G.top + row * G.line + base;
+  const small = (txt, x, y, align = 'left') => { doc.setFont('CourierPrime', 'normal'); doc.setFontSize(Math.min(10, FS)); doc.setTextColor(90, 90, 90); doc.text(txt, x, y, { align }); doc.setFontSize(FS); doc.setTextColor(0, 0, 0); };
 
   if (titlePage) {
     nextPage();
@@ -45,18 +59,33 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
       doc.setFont('CourierPrime', bold ? 'bold' : 'normal');
       doc.text(txt, P.w / 2, at(row), { align: 'center' });
     };
-    const titleLines = wrap((p.title || 'SANS TITRE').toUpperCase(), 50);
-    titleLines.forEach((l, i) => center(l, 18 + i, true));
-    let r = 18 + titleLines.length + 2;
+    let r = T.pos === 'top' ? 4 : Math.round(18 * G.lines / P.lines);
+    if (T.logo?.src) {          // logo / photo au-dessus du titre (2" de haut max)
+      const hh = Math.min(2, 3 * T.logo.h / T.logo.w), ww = hh * T.logo.w / T.logo.h, y = at(r) - G.line;
+      doc.addImage(T.logo.src, 'JPEG', P.w / 2 - ww / 2, y - (T.pos === 'top' ? 0 : hh + G.line), ww, hh);
+      if (T.pos === 'top') r += Math.ceil(hh / G.line) + 2;
+    }
+    const titleLines = wrap((T.text || p.title || 'SANS TITRE').toUpperCase(), 50);
+    titleLines.forEach((l, i) => center(l, r + i, true));
+    r += titleLines.length + 1;
+    if (T.subtitle) { wrap(T.subtitle, 50).forEach(l => center(l, r++)); }
+    r += 1;
     if (sceneId) { const s = scenesOf(p).find(s => s.id === sceneId); if (s) { center(`Extrait : ${s.heading}`, r); r += 2; } }
-    if (p.author) { center('Écrit par', r); center(p.author, r + 2); }
+    if (p.author) { center(T.credit ?? 'Écrit par', r); center(p.author, r + 2); r += 4; }
+    if (T.date) center(T.date, r + 1);
     doc.setFont('CourierPrime', 'normal');
-    if (p.contact) p.contact.split('\n').forEach((l, i, a) => doc.text(l, 1.5, at(P.lines - a.length + i)));
+    if (p.contact) p.contact.split('\n').forEach((l, i, a) => doc.text(l, G.left, at(G.lines - a.length + i)));
   }
 
   pages.forEach((pg, idx) => {
     nextPage();
-    if (idx > 0) doc.text(`${pg.number}.`, 7.5, 0.5 + BASE, { align: 'right' });
+    const num = L.pageNum || 'tr';
+    if (idx > 0 || L.numFirst) {
+      if (num === 'tr') doc.text(`${pg.number}.`, G.right, Math.max(0.35, G.top / 2) + base, { align: 'right' });
+      if (num === 'bc') small(`${pg.number}`, P.w / 2, P.h - Math.max(0.3, (P.h - G.top - G.lines * G.line) / 2), 'center');
+    }
+    if (L.header) small(L.header, G.left, Math.max(0.35, G.top / 2) + base);
+    if (L.footer) small(L.footer, num === 'bc' ? G.left : P.w / 2, P.h - Math.max(0.3, (P.h - G.top - G.lines * G.line) / 2), num === 'bc' ? 'left' : 'center');
     let speaker = null;
     pg.lines.forEach((ln, row) => {
       if (ln.type === 'character') speaker = ln.charId;
@@ -65,7 +94,7 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
       const colored = colorNames && ln.type === 'character' && inkFor[ln.charId];
       if (colorNames && tintLines && speaker && tintFor[speaker] && ['dialogue', 'paren'].includes(ln.type) && !ln.italic) {
         doc.setFillColor(...tintFor[speaker]);
-        doc.rect(lineX(ln) - 0.05, TOP + row * LINE + 0.01, ln.text.length * CW + 0.1, LINE, 'F');
+        doc.rect(lineX(ln) - 0.05, G.top + row * G.line + 0.01, ln.text.length * CW + 0.1, G.line, 'F');
       }
       doc.setFont('CourierPrime', style(ln.bold || colored, ln.italic));
       if (colored && ink2For[ln.charId]) {
@@ -78,14 +107,14 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
       }
       if (colored) doc.setTextColor(0, 0, 0);
       if (ln.tag) {     // sigle « ACT » / « REACT » juste à gauche du texte
-        doc.setFont('CourierPrime', 'bold'); doc.setFontSize(7); doc.setTextColor(110, 110, 110);
+        doc.setFont('CourierPrime', 'bold'); doc.setFontSize(7 * FS / 12); doc.setTextColor(110, 110, 110);
         doc.text(ln.tag === 'action' ? 'ACT' : 'REACT', lineX(ln) - 0.12, at(row) - 0.02, { align: 'right' });
-        doc.setFontSize(12); doc.setTextColor(0, 0, 0);
+        doc.setFontSize(FS); doc.setTextColor(0, 0, 0);
       }
       if (ln.sceneNo) {
         doc.setFont('CourierPrime', 'normal');
-        doc.text(String(ln.sceneNo), 1.5 - 0.6, at(row), { align: 'right' });
-        doc.text(String(ln.sceneNo), 7.5 + 0.35, at(row));
+        doc.text(String(ln.sceneNo), G.left - 0.6, at(row), { align: 'right' });
+        doc.text(String(ln.sceneNo), G.right + 0.35, at(row));
       }
     });
   });
@@ -99,13 +128,13 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
       nextPage();
       let row = 0;
       const put = (txt, bold) => {
-        if (row >= P.lines) { doc.addPage(); row = 0; }
+        if (row >= G.lines) { doc.addPage(); row = 0; }
         doc.setFont('CourierPrime', bold ? 'bold' : 'normal');
-        if (txt) doc.text(txt, 1.5, at(row));
+        if (txt) doc.text(txt, G.left, at(row));
         row++;
       };
       put('NOTES DE RÉALISATION (hors scénario)', true); put('');
-      for (const b of blocks) { put(b.h, true); wrap(b.t, 60).forEach(l => put(l)); put(''); }
+      for (const b of blocks) { put(b.h, true); wrap(b.t, G.W.action).forEach(l => put(l)); put(''); }
     }
   }
   return doc;

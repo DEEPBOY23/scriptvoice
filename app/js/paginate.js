@@ -18,6 +18,26 @@ export const GEO = {
   transition: { right: 7.5, w: 25 },
   more: { x: 3.7 },
 };
+// Réglages de mise en page (Export → « Agencer »). Par défaut = format standard du scénario.
+export const LAYOUT0 = { size: 12, spacing: 1, margins: 'std', style: 'film', sceneNewPage: false, keepSpeech: false, breaks: [] };
+const MARGINS = { narrow: { left: 1.0, right: 0.6, top: 0.7, bottom: 0.7 }, std: null, wide: { left: 1.75, right: 1.25, top: 1.25, bottom: 1.25 } };
+// Géométrie de la page en pouces : marges, hauteur de ligne, largeur d'un caractère, position de chaque type de ligne.
+export function geometry(paper = 'A4', layout = {}) {
+  const pp = PAPER[paper] || PAPER.A4, L = { ...LAYOUT0, ...layout };
+  const m = MARGINS[L.margins] || { left: 1.5, right: pp.w - 7.5, top: TOP, bottom: pp.h - TOP - pp.lines * LINE };
+  const line = L.size / 72 * L.spacing, cw = L.size / 120;
+  const lines = Math.max(10, Math.floor((pp.h - m.top - m.bottom) / line + 1e-6));
+  const textW = pp.w - m.left - m.right, k = textW / 6, cols = Math.floor(textW / cw + 1e-6);
+  const col = (n) => Math.max(12, Math.round(cols * n / 60));
+  const stage = L.style === 'stage';
+  const X = stage
+    ? { scene: m.left, action: m.left, character: m.left, paren: m.left + 4 * cw, dialogue: m.left + 4 * cw, more: m.left }
+    : { scene: m.left, action: m.left, character: m.left + 2.2 * k, paren: m.left + 1.6 * k, dialogue: m.left + 1.0 * k, more: m.left + 2.2 * k };
+  const W = stage
+    ? { scene: cols, action: cols, character: cols, paren: cols - 4, dialogue: cols - 4, transition: col(25) }
+    : { scene: cols, action: cols, character: col(33), paren: col(25), dialogue: col(35), transition: col(25) };
+  return { ...pp, ...m, line, cw, lines, X, W, right: pp.w - m.right, size: L.size, L };
+}
 const SPACE_BEFORE = { scene: 1, action: 1, character: 1, transition: 1, paren: 0, dialogue: 0 };
 const SUITE = '(SUITE)';
 
@@ -60,27 +80,27 @@ function buildUnits(p, elements, opts) {
       continue;
     }
     if ((e.type === 'dialogue' || e.type === 'paren') && speech) {
-      const g = GEO[e.type];
-      wrap(t, g.w).forEach((l, k) => speech.lines.push({ type: e.type, text: l, italic: !!e.cat, tag: k === 0 ? e.cat : undefined }));
+      wrap(t, opts.G.W[e.type]).forEach((l, k) => speech.lines.push({ type: e.type, text: l, italic: !!e.cat, tag: k === 0 ? e.cat : undefined }));
       continue;
     }
     speech = null;
     if (e.type === 'dialogue' || e.type === 'paren') {     // orphelin : traité comme action
-      units.push({ kind: 'action', lines: wrap(t, 60).map((text, k) => ({ type: 'action', text, italic: !!e.cat, tag: k === 0 ? e.cat : undefined })), before: 1 });
+      units.push({ kind: 'action', lines: wrap(t, opts.G.W.action).map((text, k) => ({ type: 'action', text, italic: !!e.cat, tag: k === 0 ? e.cat : undefined })), before: 1 });
       continue;
     }
     const type = ['scene', 'action', 'transition'].includes(e.type) ? e.type : 'action';
-    const u = { kind: type, lines: wrap(t, GEO[type].w).map(text => ({ type, text, bold: type === 'scene' && opts.boldHeadings, italic: !!e.cat, tag: undefined })), before: SPACE_BEFORE[type] };
+    const u = { kind: type, lines: wrap(t, opts.G.W[type]).map(text => ({ type, text, bold: type === 'scene' && opts.boldHeadings, italic: !!e.cat, tag: undefined })), before: SPACE_BEFORE[type] };
     if (e.cat && u.lines[0]) u.lines[0].tag = e.cat;
-    if (type === 'scene') { sceneNo++; u.sceneNo = sceneNo; u.lines[0].sceneNo = opts.sceneNumbers ? sceneNo : null; }
+    if (type === 'scene') { sceneNo++; u.sceneNo = opts.sceneNoOf?.[e.id] || sceneNo; u.id = e.id; u.lines[0].sceneNo = opts.sceneNumbers ? u.sceneNo : null; }
     units.push(u);
   }
   return units;
 }
 
-export function paginate(p, { elements = p.elements, paper = 'A4', sceneNumbers = false, boldHeadings = true, firstPageNumber = 1 } = {}) {
-  const max = PAPER[paper].lines;
-  const units = buildUnits(p, printableElements(elements), { sceneNumbers, boldHeadings });
+export function paginate(p, { elements = p.elements, paper = 'A4', sceneNumbers = false, boldHeadings = true, firstPageNumber = 1, layout = {}, sceneNoOf = null } = {}) {
+  const G = geometry(paper, layout), L = G.L, breaks = new Set(L.breaks || []);
+  const max = G.lines;
+  const units = buildUnits(p, printableElements(elements), { sceneNumbers, boldHeadings, G, sceneNoOf });
   const pages = [];
   let page = null;
   const newPage = () => { page = { lines: [] }; pages.push(page); };
@@ -97,6 +117,8 @@ export function paginate(p, { elements = p.elements, paper = 'A4', sceneNumbers 
     let remaining = max - used();
     let need = before + u.lines.length;
 
+    // Saut de page voulu : chaque scène, ou les scènes choisies
+    if (u.kind === 'scene' && used() > 0 && (L.sceneNewPage || breaks.has(u.id))) { newPage(); before = 0; remaining = max; need = u.lines.length; }
     // En-tête de scène : jamais seul en bas de page (garde au moins 2 lignes de la suite)
     if (u.kind === 'scene') {
       const nxt = units[i + 1];
@@ -122,7 +144,7 @@ export function paginate(p, { elements = p.elements, paper = 'A4', sceneNumbers 
         continue;
       }
     }
-    if (u.kind === 'speech' && avail - 1 >= 3) {           // -1 pour la ligne (SUITE)
+    if (u.kind === 'speech' && avail - 1 >= 3 && !(L.keepSpeech && u.lines.length <= max)) {           // -1 pour la ligne (SUITE)
       let k = -1;
       const maxK = Math.min(avail - 1, u.lines.length - 2);
       for (let c = maxK; c >= 3; c--) {
@@ -148,12 +170,17 @@ export function paginate(p, { elements = p.elements, paper = 'A4', sceneNumbers 
     } else u.lines.forEach(push);
   }
   if (pages.length && pages[pages.length - 1].lines.length === 0 && pages.length > 1) pages.pop();
-  pages.forEach((pg, i) => { pg.number = firstPageNumber + i; while (pg.lines.length && pg.lines[pg.lines.length - 1].type === 'blank') pg.lines.pop(); });
-  return { pages, paper: PAPER[paper], maxLines: max };
+  pages.forEach((pg, i) => { pg.number = firstPageNumber + i; pg.lines.forEach(ln => { ln.x = lineXg(ln, G); }); while (pg.lines.length && pg.lines[pg.lines.length - 1].type === 'blank') pg.lines.pop(); });
+  return { pages, paper: PAPER[paper], maxLines: max, geo: G };
 }
 
+function lineXg(line, G) {
+  if (line.type === 'transition') return G.right - line.text.length * G.cw;
+  return G.X[line.type] ?? G.X.action;
+}
 // Position X (pouces) d'une ligne
 export function lineX(line) {
+  if (line.x != null) return line.x;
   if (line.type === 'transition') return GEO.transition.right - line.text.length / 10;
   if (line.type === 'more') return GEO.more.x;
   return (GEO[line.type] || GEO.action).x;
