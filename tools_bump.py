@@ -2,9 +2,9 @@
 """Met à jour le numéro de version de l'appli : chaque module JS est chargé avec ?v=VERSION
 (carte d'import dans index.html). Le téléphone ne peut ainsi jamais mélanger d'anciens et de
 nouveaux fichiers après une mise à jour. Usage : python3 tools_bump.py 1.3.0"""
-import json, re, sys
+import json, os, re, sys
 from pathlib import Path
-app = Path(__file__).parent / "app"
+app = Path(__file__).parent / os.environ.get("SV_APP", "app")
 v = sys.argv[1]
 mods = sorted(p.name for p in (app / "js").glob("*.js"))
 imap = {"imports": {f"./js/{m}": f"./js/{m}?v={v}" for m in mods}}

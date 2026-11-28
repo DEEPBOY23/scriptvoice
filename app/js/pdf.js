@@ -12,8 +12,12 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
     includeNotes = false,
     sceneNumbers = false,
     boldHeadings = true,
-    colorNames = false,         // version couleur : noms des personnages dans leur couleur
+    colorNames = false,         // version couleur : noms des personnages dans leur couleur (dégradé possible)
+    tintLines = false,          // + répliques surlignées dans la couleur du personnage
   } = opts;
+  const ink2For = Object.fromEntries((p.characters || []).filter(c => c.color2).map(c => [c.id, hexToRgb(readableOn(c.color2, '#ffffff', 3.2))]));
+  const tintFor = Object.fromEntries((p.characters || []).map(c => [c.id, hexToRgb(c.color || '#cccccc').map(v => Math.round(v + (255 - v) * 0.8))]));
+  const CW = 0.1; // Courier 12 pt : 1/10 de pouce par caractère
   // couleur lisible sur papier blanc (un personnage « blanc » sort en gris foncé)
   const inkFor = Object.fromEntries((p.characters || []).map(c => [c.id, hexToRgb(readableOn(c.color || '#000000', '#ffffff', 3.2))]));
   const elements = sceneId ? sceneElements(p, sceneId) : p.elements;
@@ -48,12 +52,25 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
   pages.forEach((pg, idx) => {
     nextPage();
     if (idx > 0) doc.text(`${pg.number}.`, 7.5, 0.5 + BASE, { align: 'right' });
+    let speaker = null;
     pg.lines.forEach((ln, row) => {
+      if (ln.type === 'character') speaker = ln.charId;
+      else if (!['dialogue', 'paren', 'blank'].includes(ln.type)) speaker = null;
       if (ln.type === 'blank' || !ln.text) return;
       const colored = colorNames && ln.type === 'character' && inkFor[ln.charId];
+      if (colorNames && tintLines && speaker && tintFor[speaker] && ['dialogue', 'paren'].includes(ln.type)) {
+        doc.setFillColor(...tintFor[speaker]);
+        doc.rect(lineX(ln) - 0.05, TOP + row * LINE + 0.01, ln.text.length * CW + 0.1, LINE, 'F');
+      }
       doc.setFont('CourierPrime', ln.bold || colored ? 'bold' : 'normal');
-      if (colored) doc.setTextColor(...inkFor[ln.charId]);
-      doc.text(ln.text, lineX(ln), at(row));
+      if (colored && ink2For[ln.charId]) {
+        // dégradé : chaque lettre prend une couleur entre la 1re et la 2e
+        const a = inkFor[ln.charId], b = ink2For[ln.charId], n = Math.max(1, ln.text.length - 1), x0 = lineX(ln);
+        [...ln.text].forEach((ch, k) => { doc.setTextColor(...a.map((v, i) => Math.round(v + (b[i] - v) * k / n))); doc.text(ch, x0 + k * CW, at(row)); });
+      } else {
+        if (colored) doc.setTextColor(...inkFor[ln.charId]);
+        doc.text(ln.text, lineX(ln), at(row));
+      }
       if (colored) doc.setTextColor(0, 0, 0);
       if (ln.sceneNo) {
         doc.setFont('CourierPrime', 'normal');

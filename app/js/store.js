@@ -5,12 +5,13 @@ let dbp = null;
 function open() {
   if (dbp) return dbp;
   dbp = new Promise((res, rej) => {
-    const r = indexedDB.open(DB, 1);
+    const r = indexedDB.open(DB, 2);
     r.onupgradeneeded = () => {
-      const db = r.result;
-      db.createObjectStore('projects', { keyPath: 'id' });
-      db.createObjectStore('audio');                     // clé : id d'enregistrement -> { blob, mime, name }
-      db.createObjectStore('chunks', { autoIncrement: true }).createIndex('rec', 'recId');
+      const db = r.result, has = (n) => db.objectStoreNames.contains(n);
+      if (!has('projects')) db.createObjectStore('projects', { keyPath: 'id' });
+      if (!has('audio')) db.createObjectStore('audio');                     // clé : id d'enregistrement -> { blob, mime, name }
+      if (!has('chunks')) db.createObjectStore('chunks', { autoIncrement: true }).createIndex('rec', 'recId');
+      if (!has('kv')) db.createObjectStore('kv');                           // idées d'amélioration (avec photos)…
     };
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
@@ -39,6 +40,8 @@ export const store = {
     await tx('projects', 'readwrite', s => req(s.delete(p.id)));
     for (const r of p.recordings || []) await this.deleteAudio(r.id);
   },
+  async getKV(k, d = null) { return tx('kv', 'readonly', s => req(s.get(k))).then(v => v ?? d); },
+  async setKV(k, v) { return tx('kv', 'readwrite', s => req(s.put(JSON.parse(JSON.stringify(v)), k))); },
   async putAudio(id, blob, name = '') { return tx('audio', 'readwrite', s => req(s.put({ blob, mime: blob.type, name }, id))); },
   async getAudio(id) { return tx('audio', 'readonly', s => req(s.get(id))); },
   async deleteAudio(id) { return tx('audio', 'readwrite', s => req(s.delete(id))); },

@@ -124,3 +124,17 @@ test('PDF couleur et PDF classique : seuls les noms changent de couleur', async 
   const { readableOn, contrast } = await import('../app/js/model.js');
   assert.ok(contrast(readableOn('#ffffff', '#ffffff'), '#ffffff') >= 3.2, 'le blanc est assombri sur papier');
 });
+
+test('PDF couleur : nom en dégradé (lettre par lettre) et répliques surlignées', () => {
+  const p = demoProject();
+  p.characters[0].color = '#ec6cb9'; p.characters[0].color2 = '#3e63dd';
+  const spy = (calls, rects) => function (o) { const d = new jsPDF(o); const f = d.setTextColor.bind(d), r = d.rect.bind(d); d.setTextColor = (...a) => { calls.push(a.join(',')); return f(...a); }; d.rect = (...a) => { rects.push(a); return r(...a); }; return d; };
+  const c = [], rects = [];
+  const doc = buildPDF(spy(c, rects), fonts, p, { titlePage: false, colorNames: true, tintLines: true });
+  writeFileSync(new URL('./out/la-cle-degrade.pdf', import.meta.url), Buffer.from(doc.output('arraybuffer')));
+  assert.ok(new Set(c.filter(x => x !== '0,0,0')).size > 4, 'plusieurs teintes pour le nom en dégradé');
+  assert.ok(rects.length > 0, 'répliques surlignées');
+  const c2 = [], r2 = [];
+  buildPDF(spy(c2, r2), fonts, p, { titlePage: false, colorNames: false, tintLines: true });
+  assert.equal(c2.length + r2.length, 0, 'noir et blanc : ni couleur ni surlignage');
+});

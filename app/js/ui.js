@@ -1,11 +1,18 @@
 // Petits utilitaires d'interface (sans framework).
 import { readableOn } from './model.js';
 // Couleur d'un personnage : version lisible sur papier clair et sur papier sombre.
-export function setCharColor(node, color) {
+// color2 (facultatif) : nom du personnage en dégradé de color à color2
+export function setCharColor(node, color, color2 = null) {
   if (!node || !color) return;
   node.style.setProperty('--cc', color);
   node.style.setProperty('--cc-on-light', readableOn(color, '#ffffff'));
   node.style.setProperty('--cc-on-dark', readableOn(color, '#1a1a1d'));
+  node.classList.toggle('cg', !!color2);
+  if (color2) {
+    node.style.setProperty('--cc2', color2);
+    node.style.setProperty('--cc-grad-l', `linear-gradient(90deg, ${readableOn(color, '#ffffff')}, ${readableOn(color2, '#ffffff')})`);
+    node.style.setProperty('--cc-grad-d', `linear-gradient(90deg, ${readableOn(color, '#1a1a1d')}, ${readableOn(color2, '#1a1a1d')})`);
+  }
 }
 export function h(tag, attrs = {}, ...kids) {
   const [name, ...cls] = tag.split('.');
@@ -57,6 +64,9 @@ const ICONS = {
   scissors: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12"/>',
   merge: '<path d="M6 3v6a6 6 0 006 6h6M15 12l3 3-3 3"/>',
   idea: '<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 00-3.6 10.8c.6.5 1 1.2 1 2V16h5.2v-.2c0-.8.4-1.5 1-2A6 6 0 0012 3z"/>',
+  camera: '<path d="M4 8h3l2-3h6l2 3h3a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1V9a1 1 0 011-1z"/><circle cx="12" cy="13.5" r="3.5"/>',
+  sync: '<path d="M20 11a8 8 0 00-14.3-4.9L4 8"/><path d="M4 3v5h5"/><path d="M4 13a8 8 0 0014.3 4.9L20 16"/><path d="M20 21v-5h-5"/>',
+  spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>',
   dots: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
 };
 export function icon(name, size = 20) {

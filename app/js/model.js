@@ -238,7 +238,15 @@ export function parseReplacements(txt) {
 }
 
 // --- Couleurs des personnages -------------------------------------------------
-export const COLOR_PRESETS = ['#ffffff', '#f28c28', '#e5484d', '#f5c542', '#4cc38a', '#4ea8de', '#a78bfa', '#ec6cb9', '#9aa0a6', '#1b1b1d'];
+// Nuancier : 3 rangées (vif, doux, sombre) + neutres
+export const COLOR_PRESETS = [
+  '#e5484d', '#f28c28', '#f5c542', '#a3d139', '#4cc38a', '#2bb8b0', '#4ea8de', '#3e63dd', '#7c5cff', '#a78bfa', '#ec6cb9', '#d6409f',
+  '#f4a6a6', '#f8c79a', '#f9e29c', '#cfe8a3', '#a8e0c0', '#9fe0dc', '#a9d2f2', '#aab8f5', '#c9b8ff', '#e2c8f6', '#f6b8dc', '#e8c4b0',
+  '#9b1c1f', '#a44c00', '#8a6d00', '#4f6b12', '#1d6b48', '#0d6460', '#1d5f8c', '#2333a0', '#4b2ea6', '#6b3fa0', '#9c2a6e', '#6d4c3d',
+  '#ffffff', '#c9cdd2', '#9aa0a6', '#5f6368', '#1b1b1d'];
+// Dégradés prêts à l'emploi [début, fin]
+export const GRADIENTS = [['#f28c28', '#e5484d'], ['#f5c542', '#f28c28'], ['#ec6cb9', '#7c5cff'], ['#4ea8de', '#7c5cff'], ['#2bb8b0', '#4ea8de'],
+  ['#4cc38a', '#2bb8b0'], ['#a3d139', '#4cc38a'], ['#e5484d', '#7c5cff'], ['#f5c542', '#ec6cb9'], ['#3e63dd', '#1b1b1d'], ['#9aa0a6', '#1b1b1d'], ['#f9e29c', '#a9d2f2']];
 const hexToRgb = (h) => { const m = String(h).replace('#', '').match(/^([0-9a-f]{6}|[0-9a-f]{3})$/i); if (!m) return [128, 128, 128]; let x = m[1]; if (x.length === 3) x = x.split('').map(c => c + c).join(''); return [0, 2, 4].map(i => parseInt(x.slice(i, i + 2), 16)); };
 const rgbToHex = (r) => '#' + r.map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
 const lum = (r) => { const c = r.map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };

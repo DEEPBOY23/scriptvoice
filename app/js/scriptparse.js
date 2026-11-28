@@ -20,10 +20,13 @@ const nameKey = (n) => norm(n).replace(/\.$/, '');
 
 // Nettoie le Markdown et les puces : « **LUCAS** », « ## Scène 2 », « > texte », « • ».
 function clean(raw) {
-  let l = raw.replace(/ /g, ' ').replace(/\s+/g, ' ').trim();
+  // « LUCAS<tab>Salut » (copié d'un tableau) : la tabulation sépare le nom de la réplique
+  let l = raw.replace(/^([^\t:]{1,30})\t+(?=\S)/, '$1 : ').replace(/ /g, ' ').replace(/\s+/g, ' ').trim();
   let header = false;
   if (/^#{1,6}\s/.test(l)) { header = true; l = l.replace(/^#{1,6}\s*/, ''); }
   l = l.replace(/^>\s*/, '').replace(/^[•▪●◦]\s*/, '').replace(/\*\*|__/g, '');
+  l = l.replace(/^\d{1,4}\s*[.)]\s+(?=\S)/, '');                     // « 12. LUCAS : … » (lignes numérotées)
+  l = l.replace(/^[-–—]\s+(?=[A-Za-zÀ-ÿ][^:]{0,30}\s*(?:\([^()]*\))?\s*:)/, ''); // « - Lucas : … »
   const it = l.match(/^[*_]([^*_].*?)[*_]$/);              // *(il sourit)* ou _texte_ : ligne en italique
   if (it) l = it[1].trim();
   return { l, header, italic: !!it };
@@ -47,22 +50,59 @@ function cue(l) {
   return { name: m[1].trim(), ext: EXT_RE.test(inner) ? inner.toUpperCase() : '', paren: inner && !EXT_RE.test(inner) ? inner : '' };
 }
 
+// Forme d'un prénom : « Lucas », « Jean-Pierre », « La mère », « L’inconnu », « Mme Dupont », « Le Grand Lucas »
+const PRONOUNS = new Set(['il', 'elle', 'on', 'je', 'j', 'tu', 'nous', 'vous', 'ils', 'elles', 'ce', 'c', 'ca', 'cela', 'et', 'mais', 'puis', 'alors', 'donc', 'quand', 'si', 'oui', 'non', 'bon', 'ah', 'oh', 'eh', 'hein', 'voila', 'voici', 'ici', 'la-bas', 'pourquoi', 'comment', 'qui', 'quoi']);
+const ARTICLES = /^(le|la|les|l['’]|un|une|mon|ma|mes|son|sa|ses|notre|votre|leur|m\.|mme|mlle|dr|docteur|madame|monsieur|maitre|maître|tante|oncle|papa|maman|petit|petite|vieux|vieille|jeune)$/i;
+export function looksLikeName(n) {
+  const w = n.trim().split(/\s+/);
+  if (!w[0] || w.length > 4 || !/^[A-ZÀ-Þ]/.test(w[0])) return false;
+  if (PRONOUNS.has(norm(w[0]).replace(/['’].*$/, ''))) return false;
+  if (/^l['’]/i.test(w[0]) && w.length === 1) return /^l['’][a-zà-ÿ]{2,}/i.test(w[0]);
+  if (w.length === 1) return true;
+  if (ARTICLES.test(w[0]) || /^l['’]/i.test(w[0])) return w.slice(1).every(x => /^[A-Za-zÀ-ÿ'’-]{2,}$/.test(x)) && w.length <= 3;
+  return w.every(x => /^[A-ZÀ-Þ]/.test(x) || /^(de|du|des|d['’].+|von|van|le|la|el|al)$/i.test(x));
+}
+
+// « Lucas » / « Lucas (off) » seul sur sa ligne, en minuscules
+function lowCue(l) {
+  const m = l.replace(/\s*:$/, '').match(/^([^()]{1,30}?)\s*(?:\(([^()]{1,40})\))?$/);
+  if (!m || !looksLikeName(m[1]) || /[.!?,;]$/.test(m[1])) return null;
+  const inner = (m[2] || '').trim();
+  return { name: m[1].trim(), ext: EXT_RE.test(inner) ? inner.toUpperCase() : '', paren: inner && !EXT_RE.test(inner) ? inner : '' };
+}
+
 const isUpper = (s) => s === s.toUpperCase() && /[A-ZÀ-Þ]/.test(s);
 
 // Texte -> éléments. Les personnages sont désignés par `name` (créés seulement à l'insertion).
-export function parseScript(text, project = { characters: [] }) {
+// extra : noms donnés par l'utilisateur (« Personnages : Lucas, Emma » ou ajoutés à la main), ignore : noms refusés
+export function parseScript(text, project = { characters: [] }, { extra = [], ignore = [] } = {}) {
+  const ign = new Set(ignore.map(nameKey));
   const rows = String(text || '').replace(/\r\n?/g, '\n').split('\n').map(clean);
   // 1er passage : quels « Nom : » reviennent souvent ? (un prénom en minuscules n'est retenu que s'il revient)
   const count = {};
   for (const r of rows) { const m = inline(r.l); if (m) { const k = nameKey(m.name); count[k] = (count[k] || 0) + 1; } }
   const inlineLines = Object.entries(count).filter(([k, n]) => !NOT_NAMES.has(k)).reduce((a, [, n]) => a + n, 0);
+  const filled = rows.filter(r => r.l).length;
+  const dialogLike = filled <= 2 && inlineLines >= 1;   // une seule réplique collée
   const accept = (name) => {
     const k = nameKey(name);
-    if (!k || NOT_NAMES.has(k) || /^\d/.test(k)) return false;
+    if (!k || NOT_NAMES.has(k) || ign.has(k) || /^\d/.test(k)) return false;
     if (findCharacterByName(project, name)) return true;
     if (isUpper(name.replace(/[^A-Za-zÀ-ÿ]/g, ''))) return true;
-    return /^[A-ZÀ-Þ]/.test(name) && ((count[k] || 0) >= 2 || inlineLines >= 3);
+    if (extra.some(x => nameKey(x) === k)) return true;
+    // « Lucas : salut » : retenu si cela ressemble à un prénom et que le texte est fait de répliques
+    return looksLikeName(name) && ((count[k] || 0) >= 2 || inlineLines >= 2 || dialogLike);
   };
+  // « Lucas » seul sur sa ligne (en minuscules), suivi d'une réplique : retenu s'il y a au moins 2 blocs de ce genre
+  const cueCount = {};
+  rows.forEach((r, i) => { const n = r.l; if (n && rows[i + 1]?.l && (!i || !rows[i - 1].l) && looksLikeName(n.replace(/\s*:$/, '')) && n.split(' ').length <= 3 && !/[.!?,;]$/.test(n)) { const k = nameKey(n.replace(/\s*:$/, '')); cueCount[k] = (cueCount[k] || 0) + 1; } });
+  const cueBlocks = Object.values(cueCount).reduce((a, b) => a + b, 0);
+  const acceptCue = (name) => accept(name) || (looksLikeName(name) && !NOT_NAMES.has(nameKey(name)) && cueBlocks >= 2 && Object.keys(cueCount).length >= 2 && cueCount[nameKey(name)] >= 1);
+  // « Lucas. Salut. » : retenu seulement si le prénom revient ainsi plusieurs fois (ou est connu)
+  const dotCount = {};
+  for (const r of rows) { const m = r.l.match(/^([A-ZÀ-Þ][a-zà-ÿ'’-]{1,20})\.\s+(\S.*)$/); if (m && looksLikeName(m[1])) dotCount[nameKey(m[1])] = (dotCount[nameKey(m[1])] || 0) + 1; }
+  const dotNames = Object.entries(dotCount).filter(([, n]) => n >= 2);
+  const dotOk = (n) => !!findCharacterByName(project, n) || extra.some(x => nameKey(x) === nameKey(n)) || (dotNames.length >= 2 && dotCount[nameKey(n)] >= 2);
 
   const out = [];
   let speaker = null;          // personnage dont on lit la réplique (format « nom seul sur sa ligne »)
@@ -83,6 +123,7 @@ export function parseScript(text, project = { characters: [] }) {
   for (let i = 0; i < rows.length; i++) {
     const { l, header, italic } = rows[i];
     if (!l || /^(-{3,}|\*{3,}|_{3,}|={3,})$/.test(l)) { speaker = null; const last = out[out.length - 1]; if (last) last.gap = true; continue; }
+    if (/^personnages?\s*:/i.test(l)) continue;          // « Personnages : Lucas, Emma » : la liste, pas du texte
     // en-têtes de scène
     const sn = l.match(SCENE_NUM_RE);
     if (SCENE_RE.test(l) || sn) {
@@ -109,9 +150,12 @@ export function parseScript(text, project = { characters: [] }) {
       say(m.name, m.ext, m.paren || rows[i].pre || '', m.body.replace(/^[«"“]\s*|\s*[»"”]$/g, '')); continue;
     }
     // « LUCAS » seul sur sa ligne, suivi d'une réplique
-    const c = !italic && cue(l);
+    const c = !italic && (cue(l) || lowCue(l));
     const next = rows[i + 1]?.l;
-    if (c && next && !SCENE_RE.test(next) && accept(c.name) && !TRANS_RE.test(l)) { speaker = c.name; say(c.name, c.ext, c.paren, ''); continue; }
+    if (c && next && !SCENE_RE.test(next) && acceptCue(c.name) && !TRANS_RE.test(l)) { speaker = c.name; say(c.name, c.ext, c.paren, ''); continue; }
+    // « Lucas. Salut. »
+    const dm = !italic && l.match(/^([A-ZÀ-Þ][a-zà-ÿ'’-]{1,20})\.\s+(\S.*)$/);
+    if (dm && dotOk(dm[1]) && !ign.has(nameKey(dm[1]))) { speaker = null; say(dm[1], '', rows[i].pre || '', dm[2]); continue; }
     if (speaker && !italic) {
       const last = out[out.length - 1];
       if (last.type === 'dialogue') last.text += ' ' + l; else out.push(el('dialogue', l));

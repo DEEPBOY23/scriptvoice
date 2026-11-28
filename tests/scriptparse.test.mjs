@@ -40,3 +40,28 @@ test('materialize relie aux personnages existants et crée les autres avec une c
   assert.equal(created.length, 1);
   assert.ok(created[0].color);
 });
+
+test('formats courants reconnus (minuscules, puces, numéros, tabulation, indications)', () => {
+  const cases = [
+    "Lucas : salut toi\nEmma : quoi ?",
+    "Lucas\nSalut.\n\nEmma\nQuoi ?",
+    "- Lucas : salut\n- Emma : quoi",
+    "Lucas (en riant) : salut\nEmma (froide) : quoi",
+    "1. LUCAS : salut\n2. EMMA : quoi",
+    "**Lucas** : salut\n**Emma** : quoi",
+    "LUCAS\tSalut\nEMMA\tQuoi",
+    "Lucas. Salut.\nEmma. Quoi ?\nLucas. Viens.\nEmma. Non.",
+  ];
+  for (const c of cases) assert.deepEqual(parseScript(c).names.map(n => n.toLowerCase()), ['lucas', 'emma'], c);
+  assert.deepEqual(parseScript("L’inconnu : salut\nLa mère : quoi").names, ['L’inconnu', 'La mère']);
+});
+
+test('pas de faux personnages dans un texte en prose', () => {
+  const r = parseScript("Il dit : viens.\nElle hésite. Puis : non.\nAlors il part.\nNote : à revoir.");
+  assert.equal(r.names.length, 0);
+});
+
+test('noms donnés à la main et noms refusés', () => {
+  assert.deepEqual(parseScript("Lucas. Salut.\nEmma. Quoi ?", undefined, { extra: ['Lucas', 'Emma'] }).names, ['Lucas', 'Emma']);
+  assert.deepEqual(parseScript("Lucas : salut\nParis : grande ville", undefined, { ignore: ['Paris'] }).names, ['Lucas']);
+});

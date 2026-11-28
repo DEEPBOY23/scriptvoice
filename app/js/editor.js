@@ -44,7 +44,7 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
         h('button.mini.ok', { title: 'Accepter la suggestion', 'aria-label': 'Accepter', onclick: () => { e.pending = false; (e.flags || []).forEach(f => f.resolved = true); change({ structural: true }); render(); } }, icon('check', 14)),
         h('button.mini.no', { title: 'Refuser la suggestion', 'aria-label': 'Refuser', onclick: () => removeEl(e.id, false) }, icon('x', 14))) : null,
     );
-    if (e.type === 'character') { const c = P().characters.find(c => c.id === e.charId); if (c) setCharColor(r, c.color); }
+    if (e.type === 'character') { const c = P().characters.find(c => c.id === e.charId); if (c) setCharColor(r, c.color, c.color2); }
     return r;
   }
 
@@ -81,7 +81,7 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
       if (!c) { c = addCharacter(p, name, { provisional: p.nameKind === 'provisoire' }); toast(`Nouveau personnage : ${c.name}`); }
       if (e.charId !== c.id || (e.ext || '') !== ext) { e.charId = c.id; e.ext = ext; e.text = ''; (e.flags || []).forEach(f => { if (f.kind === 'speaker' || f.kind === 'voice') f.resolved = true; }); change({ structural: true }); }
       t.value = displayText(p, e);
-      setCharColor(t.closest('.row'), c.color);
+      setCharColor(t.closest('.row'), c.color, c.color2);
       return;
     }
     let val = v;

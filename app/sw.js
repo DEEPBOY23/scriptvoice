@@ -1,10 +1,10 @@
 // Service worker : l'appli s'ouvre et fonctionne hors ligne (écriture, enregistrement, PDF).
 // La transcription (/api/) n'est jamais mise en cache : elle n'est disponible que si le PC répond.
-const VERSION = 'sv-1.6.0';
+const VERSION = 'sv-1.7.0';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/main.js', 'js/ui.js', 'js/store.js', 'js/model.js', 'js/editor.js', 'js/review.js',
-  'js/fountain.js', 'js/paginate.js', 'js/pdf.js', 'js/paste.js', 'js/pastegame.js', 'js/scriptparse.js',
+  'js/fountain.js', 'js/paginate.js', 'js/pdf.js', 'js/paste.js', 'js/pastegame.js', 'js/scriptparse.js', 'js/ai.js', 'js/photos.js', 'js/ideas.js', 'js/sync.js',
   'vendor/jspdf.umd.min.js', 'fonts/CourierPrime-Regular.ttf', 'fonts/CourierPrime-Bold.ttf', 'fonts/CourierPrime-Italic.ttf',
   'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
 ];

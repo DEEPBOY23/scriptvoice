@@ -1,13 +1,17 @@
 // SCRIPTVOICE — application (PWA, local-first, sans compte).
 import { h, icon, btn, toast, modal, confirmBox, fmtTime, fmtDate, download, slug, setCharColor } from './ui.js';
 import { store, prefs } from './store.js';
-import { newProject, addCharacter, renameCharacter, el, displayText, scenesOf, moveScene, estimateDuration, fmtDuration, uid, norm, TYPE_SHORT, defaultSettings, findCharacterByName, CHAR_COLORS, COLOR_PRESETS, insertTake, formatSceneHeading as formatSceneHeadingSafe } from './model.js';
+import { newProject, addCharacter, renameCharacter, el, displayText, scenesOf, moveScene, estimateDuration, fmtDuration, uid, norm, TYPE_SHORT, defaultSettings, findCharacterByName, CHAR_COLORS, COLOR_PRESETS, GRADIENTS, insertTake, formatSceneHeading as formatSceneHeadingSafe } from './model.js';
 import { createEditor } from './editor.js';
 import { createReview, reviewItems } from './review.js';
 import { toFountain, fromFountain } from './fountain.js';
 import { paginate } from './paginate.js';
 import { openPaste } from './pastegame.js';
 import { parseScript, materialize } from './scriptparse.js';
+import { aiConf, setAiConf, aiReady, aiFormat, aiTest, PROVIDERS } from './ai.js';
+import { photoStrip } from './photos.js';
+import { ideaBtn } from './ideas.js';
+import { syncDialog, receiveProjects, syncSummary, sendProjects } from './sync.js';
 
 const app = document.getElementById('app');
 let P = null;                 // projet ouvert
@@ -106,11 +110,11 @@ async function renderHome() {
   const file = h('input', { type: 'file', accept: '.fountain,.txt,.svproj,.json', hidden: true, onchange: (e) => importFile(e.target.files[0]) });
   app.className = 'app home';
   app.replaceChildren(
-    h('header.topbar', {}, h('div.brand', {}, h('span.logo', { 'aria-hidden': 'true' }), 'SCRIPTVOICE'), h('div.spacer'), h('button.icon-btn', { onclick: openSettings, 'aria-label': 'Réglages', title: 'Réglages' }, icon('gear')), themeBtn()),
+    h('header.topbar', {}, h('div.brand', {}, h('span.logo', { 'aria-hidden': 'true' }), 'SCRIPTVOICE'), h('div.spacer'), h('button.icon-btn', { onclick: () => syncDialog({ onReceive: importFile }), 'aria-label': 'Synchroniser', title: 'Synchroniser avec un autre appareil' }, icon('sync')), ideaBtn(), h('button.icon-btn', { onclick: openSettings, 'aria-label': 'Réglages', title: 'Réglages' }, icon('gear')), themeBtn()),
     h('main.home-main', {},
       h('div.home-head', {},
         h('h1', {}, 'Scénarios'),
-        h('div.home-actions', {}, btn('Nouveau projet', newProjectDialog, { icon: 'plus', cls: 'primary' }), btn('Ouvrir un fichier', () => file.click(), { icon: 'upload' }), file)),
+        h('div.home-actions', {}, btn('Nouveau projet', newProjectDialog, { icon: 'plus', cls: 'primary' }), btn('Synchroniser', () => syncDialog({ onReceive: importFile }), { icon: 'sync' }), btn('Ouvrir un fichier', () => file.click(), { icon: 'upload' }), file)),
       q, grid,
       h('p.foot', {}, 'Données stockées sur cet appareil uniquement · aucun compte · aucune télémétrie')));
   fill();
@@ -154,13 +158,15 @@ async function importFile(f) {
   try {
     const text = await f.text();
     let p;
-    if (/\.(svproj|json)$/i.test(f.name)) {
+    if (/\.(svproj|json)$/i.test(f.name) || /^\s*\{/.test(text)) {
       const d = JSON.parse(text);
-      if (d.format !== 'scriptvoice-backup') throw new Error('Ce fichier n\'est pas une sauvegarde SCRIPTVOICE.');
-      p = d.project;
-      const ex = await store.getProject(p.id);
-      if (ex && !(await confirmBox('Projet déjà présent', `« ${ex.title} » existe déjà sur cet appareil (modifié ${fmtDate(ex.updatedAt)}). Le remplacer par la sauvegarde ?`, 'Remplacer', true))) return;
-      for (const [id, a] of Object.entries(d.audio || {})) await store.putAudio(id, await (await fetch(a.data)).blob(), a.name);
+      const list = d.format === 'scriptvoice-sync' ? d.projects : d.format === 'scriptvoice-backup' ? [d.project] : null;
+      if (!list) throw new Error('Ce fichier n\'est pas une sauvegarde SCRIPTVOICE.');
+      const r = await receiveProjects(list, (x) => ({ ...x, settings: { ...defaultSettings(), ...(x.settings || {}) } }));
+      toast('Synchro : ' + syncSummary(r) + '.', { ms: 5000 });
+      if (P && list.some(x => x.id === P.id)) P = null;
+      if (list.length === 1) go(`#/p/${list[0].id}/write`); else go('#/');
+      return;
     } else {
       p = fromFountain(text, { title: f.name.replace(/\.\w+$/, '') });
     }
@@ -172,16 +178,36 @@ async function importFile(f) {
 }
 
 async function openSettings() {
+  const ai = aiConf();
+  const prov = h('select.inp', { 'aria-label': 'Service d\'IA' }, Object.entries(PROVIDERS).map(([k, v]) => h('option', { value: k, selected: ai.provider === k }, v.label)));
+  const key = h('input.inp', { type: 'password', value: ai.key, autocomplete: 'off', spellcheck: false, 'aria-label': 'Clé de l\'IA' });
+  const model = h('input.inp', { value: ai.model, autocomplete: 'off', spellcheck: false, 'aria-label': 'Modèle' });
+  const keyLink = h('a.small', { target: '_blank', rel: 'noopener' });
+  const syncProv = () => { const c = aiConf(); const k = prov.value; key.value = c.keys[k] || ''; key.placeholder = PROVIDERS[k].keyHint; model.value = c.models[k] || PROVIDERS[k].model; keyLink.href = PROVIDERS[k].keyUrl; keyLink.textContent = 'Obtenir une clé ' + PROVIDERS[k].label.split(' ')[0]; };
+  prov.addEventListener('change', syncProv); syncProv();
+  const testOut = h('span.small.muted');
+  const aiBox = h('details.ai-set', { open: !!ai.key || openSettings.aiOpen },
+    h('summary', {}, h('b', {}, 'IA pour l\'onglet Coller (facultatif)')),
+    h('div.form', {},
+      h('p.small.muted', {}, 'Sans IA, l\'appli reconnaît déjà les personnages. L\'IA sert aux textes très mal formatés (roman, transcription). Votre texte est envoyé au service choisi, avec votre propre clé (payée à l\'usage, quelques centimes par script). La clé reste sur cet appareil.'),
+      h('label.fld-l', {}, h('span', {}, 'Service'), prov),
+      h('label.fld-l', {}, h('span', {}, 'Clé'), key, keyLink),
+      h('label.fld-l', {}, h('span', {}, 'Modèle (laisser par défaut si vous ne savez pas)'), model),
+      h('div.paste-btns', {}, h('button.btn.small', { type: 'button', onclick: async () => { testOut.textContent = 'Essai…'; try { const r = await aiTest({ provider: prov.value, key: key.value.trim(), model: model.value.trim() || PROVIDERS[prov.value].model }); testOut.textContent = '✓ Ça marche (' + r + ')'; } catch (e) { testOut.textContent = '✗ ' + e.message; } } }, h('span', {}, 'Essayer la clé')), testOut)));
+  openSettings.aiOpen = false;
   const paper = h('select.inp', { name: 'p' }, ['A4', 'Letter'].map(x => h('option', { value: x, selected: prefs.get('paper', 'A4') === x }, x === 'A4' ? 'A4' : 'US Letter')));
   const body = h('div.form', {},
     h('h4', {}, 'Mise en page'),
     h('label.fld-l', {}, h('span', {}, 'Format de papier par défaut'), paper),
+    aiBox,
     h('p.muted.small', {}, 'Stockage : ', h('span.storage', {}, '…')));
   navigator.storage?.estimate?.().then(e => { const n = body.querySelector('.storage'); if (n) n.textContent = `${(e.usage / 1e6).toFixed(1)} Mo utilisés sur cet appareil.`; });
   const r = await modal('Réglages', body, [{ label: 'Fermer', value: null }, { label: 'Enregistrer', primary: true, collect: () => ({ p: paper.value }) }]);
   if (!r) return;
   prefs.set('paper', r.p);
+  setAiConf({ provider: prov.value, key: key.value, model: model.value });
   toast('Réglages enregistrés.');
+  if (curTab === 'paste' && P) renderTab();
 }
 
 // ---------------------------------------------------------------------------
@@ -215,7 +241,7 @@ async function openProject(id, tab) {
       title, h('span.savestate.muted', {}, 'Enregistré'), h('div.spacer'),
       h('button.icon-btn', { 'data-act': 'undo', onclick: undo, title: 'Annuler (⌘Z)', 'aria-label': 'Annuler' }, icon('undo')),
       h('button.icon-btn', { 'data-act': 'redo', onclick: redo, title: 'Rétablir (⇧⌘Z)', 'aria-label': 'Rétablir' }, icon('redo')),
-      themeBtn()),
+      ideaBtn(), themeBtn()),
     h('nav.tabs', { 'aria-label': 'Sections du projet' }, TABS.map(t => h('a.tab', { href: `#/p/${P.id}/${t.id}`, class: t.id === curTab ? 'active' : '', 'aria-current': t.id === curTab ? 'page' : null },
       h('span.tab-ic', {}, icon(t.icon, 20)), h('span.tab-l', {}, t.label)))),
     h('div.body', {}, h('main.content'), review.el));
@@ -304,7 +330,7 @@ function actorView() {
     if (e.type === 'character') cur = e.charId;
     else if (!['paren', 'dialogue'].includes(e.type)) cur = null;
     const node = h('div.ar', { 'data-id': e.id, class: `a-${e.type}${cur && cur === hlChar && ['character', 'paren', 'dialogue'].includes(e.type) ? ' mine' : ''}` }, t);
-    if (e.type === 'character') setCharColor(node, P.characters.find(c => c.id === e.charId)?.color);
+    if (e.type === 'character') { const cc = P.characters.find(c => c.id === e.charId); setCharColor(node, cc?.color, cc?.color2); }
     body.append(node);
   }
   return h('div.actor-wrap', {}, h('div.actor-tools', {}, sel, h('span.muted.small', {}, 'Lecture seule · notes de réalisation masquées')), body);
@@ -367,54 +393,101 @@ function scriptPreview(parsed, max = 14) {
   if (parsed.elements.length > max) rows.push(h('div.pv.pv-more.muted', {}, `… et ${parsed.elements.length - max} élément(s) de plus`));
   return h('div.pv-page', {}, rows);
 }
+// Noms donnés à la main (« + Ajouter un nom ») ou refusés (« ce n'est pas un personnage ») pour le texte en cours
+let pasteExtra = [], pasteIgnore = [], pasteOrig = null;
+const escRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// « Personnages : Lucas, Emma et Zoé » au début du texte
+const listedNames = (txt) => { const m = txt.match(/^\s*(?:\*\*)?personnages?(?:\*\*)?\s*:\s*(.+)$/im); return m ? m[1].split(/\s*(?:,|;|\bet\b|\/)\s*/).map(x => x.replace(/[*_]/g, '').trim()).filter(x => x && x.length < 30) : []; };
+function pasteParse(txt) {
+  return parseScript(txt, P, { extra: [...pasteExtra, ...listedNames(txt)], ignore: pasteIgnore });
+}
+// Surlignage des noms dans la zone de texte (calque derrière le texte, même police, même retour à la ligne)
+function paintNames(back, text, names, col) {
+  const list = [...new Set(names.flatMap(n => [n, findCharacterByName(P, n)?.name].filter(Boolean)))].sort((a, b) => b.length - a.length);
+  if (!list.length) { back.textContent = text + '\n'; return; }
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])(${list.map(escRe).join('|')})(?![\\p{L}\\p{N}])`, 'giu');
+  const out = []; let i = 0;
+  for (const m of text.matchAll(re)) {
+    if (m.index > i) out.push(document.createTextNode(text.slice(i, m.index)));
+    const mk = h('mark.nm', {}, m[0]); const n = names.find(x => norm(x) === norm(m[0])) || names.find(x => norm(findCharacterByName(P, x)?.name || '') === norm(m[0]));
+    setCharColor(mk, col(n || m[0]), findCharacterByName(P, n || m[0])?.color2); out.push(mk); i = m.index + m[0].length;
+  }
+  out.push(document.createTextNode(text.slice(i) + '\n'));
+  back.replaceChildren(...out);
+}
 function renderPaste(c) {
   const target = targetPicker();
   const res = h('div.paste-res', { 'aria-live': 'polite' });
   const ta = h('textarea.inp.paste-ta', { rows: 12, value: pasteDraft, spellcheck: false, 'aria-label': 'Script à coller',
-    placeholder: 'Collez votre script ici.\n\nPar exemple :\nINT. CAFÉ — JOUR\nLUCAS : T\'es en retard.\nEMMA (souriante) : Comme d\'hab.' });
-  let t = null;
+    placeholder: 'Collez ou tapez votre script ici.\n\nPar exemple :\nINT. CAFÉ — JOUR\nLucas : T\'es en retard.\nEmma (souriante) : Comme d\'hab.' });
+  const back = h('div.inp.paste-ta.paste-hl', { 'aria-hidden': 'true' });
+  const wrap = h('div.paste-wrap', {}, back, ta);
+  let parsed = null, t = null;
+  const paint = () => { if (parsed) paintNames(back, ta.value, parsed.names, previewColor(parsed)); else back.textContent = ta.value; back.scrollTop = ta.scrollTop; };
+  ta.addEventListener('scroll', () => { back.scrollTop = ta.scrollTop; });
+  new ResizeObserver(() => { back.style.height = ta.offsetHeight + 'px'; }).observe(ta);
+  const aiBtn = (label = 'Demander à l\'IA') => h('button.btn', { onclick: runAI, title: aiReady() ? `Avec ${PROVIDERS[aiConf().provider].label}` : 'Régler une IA dans les réglages' }, icon('spark', 16), h('span', {}, label));
+  async function runAI() {
+    if (!aiReady()) { openSettings.aiOpen = true; return openSettings(); }
+    const txt = ta.value.trim(); if (!txt) return;
+    res.replaceChildren(h('div.paste-help', {}, h('p', {}, h('b', {}, 'L\'IA remet votre texte en forme…'), h('span.muted', {}, ` (${PROVIDERS[aiConf().provider].label})`)), h('div.spin')));
+    try {
+      const out = await aiFormat(txt, [...new Set([...P.characters.map(x => x.name), ...pasteExtra])]);
+      if (!out) throw new Error('réponse vide');
+      pasteOrig = txt; ta.value = out; upd();
+      toast('Texte remis en forme par l\'IA : vérifiez l\'aperçu avant d\'ajouter.');
+    } catch (e) { toast('IA : ' + e.message, { kind: 'err', ms: 7000 }); upd(); }
+  }
   const upd = () => {
     pasteDraft = ta.value;
     const txt = ta.value.trim();
-    if (!txt) { res.replaceChildren(h('div.paste-help', {},
-      h('p', {}, h('b', {}, 'Comment ça marche ? '), 'Collez un script déjà écrit (le vôtre, une transcription, un texte d\'IA…). Les personnages sont reconnus et colorés tout seuls.'),
-      h('ul.small.muted', {}, h('li', {}, '« LUCAS : réplique » ou « Lucas : réplique »'), h('li', {}, 'Le nom seul sur sa ligne, la réplique en dessous'), h('li', {}, '« INT. CAFÉ — JOUR » ou « Scène 2 » pour une nouvelle scène'), h('li', {}, '« (souriant) » pour une indication de jeu')),
-      h('p.small.muted', {}, 'Pas de noms dans votre texte ? Vous les attribuez ensuite phrase par phrase, avec le jeu « Qui parle ? ».'))); return; }
-    const parsed = parseScript(txt, P);
+    if (!txt) { parsed = null; paint(); pasteOrig = null; res.replaceChildren(h('div.paste-help', {},
+      h('p', {}, h('b', {}, 'Comment ça marche ? '), 'Collez ou tapez un script. Les noms des personnages sont reconnus tout seuls et surlignés dans leur couleur.'),
+      h('ul.small.muted', {}, h('li', {}, '« LUCAS : réplique » ou « Lucas : réplique »'), h('li', {}, 'Le nom seul sur sa ligne, la réplique en dessous'), h('li', {}, '« Personnages : Lucas, Emma » en première ligne pour donner la liste'), h('li', {}, '« INT. CAFÉ — JOUR » ou « Scène 2 » pour une nouvelle scène'), h('li', {}, '« (souriant) » pour une indication de jeu')),
+      h('p.small.muted', {}, 'Un nom n\'est pas reconnu ? Ajoutez-le à la main. Texte sans noms (roman, transcription) ? Jeu « Qui parle ? » ou bouton IA.'))); return; }
+    parsed = pasteParse(txt);
+    paint();
     const col = previewColor(parsed);
-    const quiParle = h('button.btn', { onclick: () => pasteText({ where: target.value }, txt) }, icon('users', 16), h('span', {}, parsed.names.length ? 'Corriger qui parle (jeu « Qui parle ? »)' : 'Attribuer les phrases (jeu « Qui parle ? »)'));
+    const isNew = (n) => !findCharacterByName(P, n);
+    const addName = h('form.addname', { onsubmit: (e) => { e.preventDefault(); const v = e.target.querySelector('input').value.trim(); if (!v) return; pasteExtra.push(v); pasteIgnore = pasteIgnore.filter(x => norm(x) !== norm(v)); upd(); } },
+      h('input.inp', { placeholder: 'Ajouter un nom…', 'aria-label': 'Ajouter un nom de personnage', autocomplete: 'off' }), h('button.btn.small', { type: 'submit' }, icon('plus', 14), h('span', {}, 'Nom')));
+    const chips = h('div.chips', {}, parsed.names.map(n => { const ch = h('span.chip.pchip', {}, h('i.dot'), findCharacterByName(P, n)?.name || n.toUpperCase(), isNew(n) ? h('small.muted', {}, 'nouveau') : null,
+      h('button.chip-x', { title: 'Ce n\'est pas un personnage', 'aria-label': `${n} n'est pas un personnage`, onclick: () => { pasteIgnore.push(n); pasteExtra = pasteExtra.filter(x => norm(x) !== norm(n)); upd(); } }, icon('x', 12))); setCharColor(ch, col(n), findCharacterByName(P, n)?.color2); return ch; }), addName);
+    const quiParle = h('button.btn', { onclick: () => pasteText({ where: target.value }, txt) }, icon('users', 16), h('span', {}, parsed.names.length ? 'Corriger qui parle' : 'Jouer à « Qui parle ? »'));
+    const undoAI = pasteOrig ? h('button.btn.small.ghost', { onclick: () => { ta.value = pasteOrig; pasteOrig = null; upd(); } }, icon('undo', 14), h('span', {}, 'Revenir au texte d\'origine')) : null;
     if (!parsed.names.length) {
-      res.replaceChildren(h('div.paste-none', {},
+      res.replaceChildren(...[h('div.paste-none', {},
         h('p', {}, h('b', {}, 'Aucun nom de personnage trouvé dans ce texte.')),
-        h('p.small.muted', {}, 'Avec le jeu « Qui parle ? », vous attribuez chaque phrase à un personnage d\'une touche.'),
-        h('div.paste-btns', {}, h('button.btn.primary', { onclick: () => pasteText({ where: target.value }, txt) }, icon('users', 16), h('span', {}, 'Jouer à « Qui parle ? »')))));
+        h('p.small.muted', {}, 'Ajoutez les noms à la main ci-dessous, ou laissez faire le jeu « Qui parle ? » (sans IA) ou l\'IA.'),
+        chips,
+        h('div.paste-btns', {}, h('button.btn.primary', { onclick: () => pasteText({ where: target.value }, txt) }, icon('users', 16), h('span', {}, 'Jouer à « Qui parle ? »')), aiBtn(), undoAI))].filter(Boolean));
       return;
     }
-    const isNew = (n) => !findCharacterByName(P, n);
     res.replaceChildren(...[
       h('div.paste-sum', {},
         h('p', {}, h('b', {}, `${parsed.names.length} personnage${parsed.names.length > 1 ? 's' : ''} trouvé${parsed.names.length > 1 ? 's' : ''}`), h('span.muted', {}, ` · ${parsed.replies} réplique${parsed.replies > 1 ? 's' : ''} · ${parsed.scenes} scène${parsed.scenes > 1 ? 's' : ''}`)),
-        h('div.chips', {}, parsed.names.map(n => { const ch = h('span.chip.pchip', {}, h('i.dot'), findCharacterByName(P, n)?.name || n.toUpperCase(), isNew(n) ? h('small.muted', {}, 'nouveau') : null); setCharColor(ch, col(n)); return ch; }))),
+        chips,
+        h('p.small.muted', {}, 'Touchez ✕ si ce n\'est pas un personnage. Un nom manque ? Ajoutez-le.')),
       h('p.small.muted', {}, 'Aperçu :'),
       scriptPreview(parsed),
-      parsed.dashLines ? h('p.small.warn-text', {}, `${parsed.dashLines} passage(s) avec tirets sans nom : ils seront mis en action. Utilisez « Qui parle ? » pour les attribuer.`) : null,
+      parsed.dashLines ? h('p.small.warn-text', {}, `${parsed.dashLines} passage(s) avec tirets sans nom : ils seront mis en action. « Qui parle ? » ou l'IA peuvent les attribuer.`) : null,
       h('label.fld-l', {}, h('span', {}, 'Ajouter'), target),
       h('div.paste-btns', {},
         h('button.btn.primary', { onclick: () => insertScript(parsed, { where: target.value }) }, icon('plus', 16), h('span', {}, 'Ajouter au scénario')),
-        quiParle)].filter(Boolean));
+        quiParle, aiBtn('Améliorer avec l\'IA'), undoAI)].filter(Boolean));
   };
-  ta.addEventListener('input', () => { clearTimeout(t); t = setTimeout(upd, 250); });
+  ta.addEventListener('input', () => { if (parsed) paintNames(back, ta.value, parsed.names, previewColor(parsed)); else back.textContent = ta.value; clearTimeout(t); t = setTimeout(upd, 250); });
   c.replaceChildren(h('div.panel.paste', {},
     h('div.panel-head', {}, h('h2', {}, 'Coller un script'),
       h('button.btn.small', { onclick: async () => { try { const x = await navigator.clipboard.readText(); if (x) { ta.value = x; upd(); } } catch { ta.focus(); toast('Touchez la zone de texte, puis « Coller ».'); } } }, icon('file', 14), h('span', {}, 'Coller depuis le presse-papiers'))),
-    ta, res));
+    wrap, res));
   upd();
 }
 async function insertScript(parsed, target) {
   const { elements, created } = materialize(parsed, P, (n) => addCharacter(P, n, { provisional: P.nameKind === 'provisoire' }));
   const { elements: added } = insertTake(P, elements, target);
   change({ structural: true }); await save();
-  pasteDraft = '';
+  pasteDraft = ''; pasteExtra = []; pasteIgnore = []; pasteOrig = null;
   toast(`Script ajouté : ${added.filter(e => e.type === 'character').length} répliques${created.length ? `, ${created.length} nouveau${created.length > 1 ? 'x' : ''} personnage${created.length > 1 ? 's' : ''}` : ''}.`);
   readMode = false;
   go(`#/p/${P.id}/write`);
@@ -422,7 +495,7 @@ async function insertScript(parsed, target) {
 }
 // Coller plusieurs lignes directement dans l'éditeur : même reconnaissance
 function pasteIntoEditor(cur, text) {
-  const parsed = parseScript(text, P);
+  const parsed = parseScript(text, P, { extra: listedNames(text) });
   if (!parsed.names.length && !parsed.scenes) return false;           // texte simple : collage normal
   const { elements, created } = materialize(parsed, P, (n) => addCharacter(P, n, { provisional: P.nameKind === 'provisoire' }));
   let at = P.elements.findIndex(e => e.id === cur.id);
@@ -438,6 +511,27 @@ function pasteIntoEditor(cur, text) {
 
 // ---------------------------------------------------------------------------
 // Onglet Personnages
+// Choix de couleur : nuancier, dégradés prêts, ou couleurs libres (une ou deux = dégradé)
+const openPick = new Set();
+function colorPicker(ch) {
+  const set = (c1, c2 = null) => { ch.color = c1; if (c2) ch.color2 = c2; else delete ch.color2; change({ structural: true }); renderTab(); };
+  const cur = (ch.color || '').toLowerCase(), cur2 = (ch.color2 || '').toLowerCase();
+  const sw = (col) => h('button.swatch', { role: 'radio', 'aria-checked': String(!cur2 && cur === col), 'aria-label': col, title: col, style: { background: col }, class: !cur2 && cur === col ? 'on' : '', onclick: () => set(col) });
+  const gr = ([a, b]) => { const on = cur === a && cur2 === b; return h('button.swatch.grad', { role: 'radio', 'aria-checked': String(on), 'aria-label': `Dégradé ${a} → ${b}`, title: 'Dégradé', style: { background: `linear-gradient(135deg, ${a}, ${b})` }, class: on ? 'on' : '', onclick: () => set(a, b) }); };
+  const c1 = h('input', { type: 'color', value: ch.color, 'aria-label': 'Couleur libre', onchange: (e) => set(e.target.value, ch.color2) });
+  const c2 = h('input', { type: 'color', value: ch.color2 || ch.color, 'aria-label': 'Deuxième couleur du dégradé', onchange: (e) => set(ch.color, e.target.value) });
+  const preview = h('span.cp-prev', {}, ch.name); setCharColor(preview, ch.color, ch.color2);
+  return h('details.cpick', { open: openPick.has(ch.id), ontoggle: (e) => { if (e.target.open) openPick.add(ch.id); else openPick.delete(ch.id); } },
+    h('summary', {}, h('i.dot.big'), h('span', {}, 'Couleur'), preview),
+    h('div.cp-body', {},
+      h('div.swatches.pal', { role: 'radiogroup', 'aria-label': `Couleur de ${ch.name}` }, COLOR_PRESETS.map(sw)),
+      h('p.small.muted', {}, 'Dégradés'),
+      h('div.swatches', { role: 'radiogroup', 'aria-label': `Dégradé pour ${ch.name}` }, GRADIENTS.map(gr)),
+      h('div.cp-free', {},
+        h('label.cp-in', {}, c1, h('span.small', {}, 'Couleur libre')),
+        h('label.cp-in', {}, c2, h('span.small', {}, ch.color2 ? '2e couleur' : 'Faire un dégradé')),
+        ch.color2 ? h('button.btn.small', { type: 'button', onclick: () => set(ch.color) }, 'Sans dégradé') : null)));
+}
 function renderChars(c) {
   const counts = {};
   for (const e of P.elements) if (e.type === 'character' && e.charId) counts[e.charId] = (counts[e.charId] || 0) + 1;
@@ -458,15 +552,14 @@ function renderChars(c) {
           h('label.check', {}, h('input', { type: 'checkbox', checked: ch.provisional, onchange: (e) => { ch.provisional = e.target.checked; change({}); renderTab(); } }), h('span', {}, 'Prénom provisoire')),
           h('span.muted.small', {}, `${counts[ch.id] || 0} réplique${(counts[ch.id] || 0) > 1 ? 's' : ''}`),
           null),
-        h('div.swatches', { role: 'radiogroup', 'aria-label': `Couleur de ${ch.name}` },
-          COLOR_PRESETS.map(col => h('button.swatch', { role: 'radio', 'aria-checked': String(ch.color.toLowerCase() === col), 'aria-label': col, title: col, style: { background: col }, class: ch.color.toLowerCase() === col ? 'on' : '', onclick: () => { ch.color = col; change({ structural: true }); renderTab(); } })),
-          h('label.swatch.custom', { title: 'Autre couleur' }, h('input', { type: 'color', value: ch.color, 'aria-label': 'Autre couleur', onchange: (e) => { ch.color = e.target.value; change({ structural: true }); renderTab(); } }), '+'))),
+        colorPicker(ch),
+        photoStrip((P.photos ||= {})[ch.id] ||= [], () => change({}), { label: 'Photo du personnage' })),
       h('button.icon-btn', { title: 'Supprimer', 'aria-label': `Supprimer ${ch.name}`, onclick: async () => {
         if (counts[ch.id]) return toast(`${ch.name} a encore ${counts[ch.id]} réplique(s). Réattribuez-les d'abord.`);
         if (!(await confirmBox('Supprimer ce personnage ?', ch.name, 'Supprimer', true))) return;
         P.characters = P.characters.filter(x => x.id !== ch.id); change({ structural: true }); renderTab();
       } }, icon('trash', 18)));
-    setCharColor(card, ch.color);
+    setCharColor(card, ch.color, ch.color2);
     list.append(card);
   }
   const add = h('form.addchar', { onsubmit: (e) => { e.preventDefault(); const i = e.target.querySelector('input'); const c = addCharacter(P, i.value, { provisional: P.nameKind === 'provisoire' }); if (c) { change({ structural: true }); renderTab(); } } },
@@ -511,10 +604,11 @@ function sceneCard(s, i, sc, num) {
   return h('article.scene-card', {},
     h('div.sc-top', {}, h('span.sc-n', { 'aria-label': `Scène ${num}` }, num || '·'), head),
     h('div.sc-info', {},
-      h('div.chips', {}, ids.length ? ids.map(id => { const c = P.characters.find(x => x.id === id); if (!c) return null; const ch = h('span.chip.pchip', {}, h('i.dot'), c.name); setCharColor(ch, c.color); return ch; }) : h('span.muted.small', {}, 'Aucun personnage ne parle')),
+      h('div.chips', {}, ids.length ? ids.map(id => { const c = P.characters.find(x => x.id === id); if (!c) return null; const ch = h('span.chip.pchip', {}, h('i.dot'), c.name); setCharColor(ch, c.color, c.color2); return ch; }) : h('span.muted.small', {}, 'Aucun personnage ne parle')),
       h('span.muted.small', {}, `≈ ${fmtDuration(estimateDuration(P, els))}`)),
     first ? h('p.sc-first', {}, '« ' + first.text.slice(0, 110) + (first.text.length > 110 ? '…' : '') + ' »') : h('p.sc-first.muted', {}, 'Scène vide pour l\'instant.'),
     notes,
+    s.id ? photoStrip((P.photos ||= {})[s.id] ||= [], () => change({}), { label: 'Photo (repérage, décor…)' }) : null,
     h('div.sc-acts', {},
       h('button.btn.small.primary', { onclick: writeIt }, icon('pen', 14), h('span', {}, 'Écrire')),
       h('button.btn.small', { disabled: i === 0, title: 'Déplacer avant la scène précédente', onclick: () => { moveScene(P, i, i - 1); change({ structural: true }); renderTab(); } }, icon('up', 14), h('span', {}, 'Avant')),
@@ -555,7 +649,7 @@ async function makePDF(opts) {
 
 function renderExport(c) {
   const sc = scenesOf(P).filter(s => s.id);
-  const o = { paper: P.settings.paperSize || 'A4', titlePage: true, sceneId: '', includeNotes: false, sceneNumbers: false, colorNames: false };
+  const o = { paper: P.settings.paperSize || 'A4', titlePage: true, sceneId: '', includeNotes: false, sceneNumbers: false, colorNames: prefs.get('exportColor', false), tintLines: prefs.get('exportTint', false) };
   const opt = (k, label, input) => h('label.fld-l', {}, h('span', {}, label), input);
   const chk = (k, label) => h('label.check', {}, h('input', { type: 'checkbox', checked: o[k], onchange: (e) => { o[k] = e.target.checked; upd(); } }), h('span', {}, label));
   const info = h('p.muted.small');
@@ -578,8 +672,11 @@ function renderExport(c) {
         h('div.titlefields', {},
           h('input.inp', { value: P.author || '', placeholder: 'Auteur', 'aria-label': 'Auteur', onchange: (e) => { P.author = e.target.value; change({}); } }),
           h('textarea.inp', { rows: 2, value: P.contact || '', placeholder: 'Contact (facultatif, en bas de la page de titre)', 'aria-label': 'Contact', onchange: (e) => { P.contact = e.target.value; change({}); } })),
-        chk('colorNames', 'Noms des personnages en couleur (sinon : version classique noir et blanc)'),
-        h('p.small.muted.colornote', {}, 'Les couleurs trop claires pour le papier blanc (ex. blanc) sont automatiquement assombries pour rester lisibles.'),
+        opt('colorNames', 'Couleurs', (() => {
+          const tint = h('label.check', { hidden: !o.colorNames }, h('input', { type: 'checkbox', checked: o.tintLines, onchange: (e) => { o.tintLines = e.target.checked; prefs.set('exportTint', o.tintLines); } }), h('span', {}, 'Surligner aussi les répliques dans la couleur du personnage'));
+          const seg = h('div.seg.small', {}, [[false, 'Noir et blanc'], [true, 'En couleur']].map(([v, l]) => h('button', { class: o.colorNames === v ? 'on' : '', onclick: (e) => { o.colorNames = v; prefs.set('exportColor', v); seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === e.currentTarget)); tint.hidden = !v; } }, l)));
+          return h('div.form', {}, seg, tint, h('p.small.muted.colornote', {}, 'En couleur : noms des personnages dans leur couleur (dégradés compris). Les couleurs trop claires pour le papier sont assombries pour rester lisibles.'));
+        })()),
         chk('sceneNumbers', 'Numéros de scène'),
         chk('includeNotes', 'Ajouter mes notes de réalisation (section séparée, en fin de document)'),
         info,
@@ -593,7 +690,8 @@ function renderExport(c) {
       h('div.form', {},
         h('h3', {}, 'Autres formats'),
         h('button.btn', { onclick: () => download(new Blob([toFountain(P)], { type: 'text/plain;charset=utf-8' }), slug(P.title) + '.fountain') }, icon('download', 16), h('span', {}, 'Fountain (.fountain)')),
-        h('button.btn', { onclick: backup }, icon('download', 16), h('span', {}, 'Sauvegarde complète avec audio (.svproj)')),
+        h('button.btn', { onclick: () => sendProjects([P]) }, icon('sync', 16), h('span', {}, 'Envoyer ce projet sur un autre appareil')),
+        h('button.btn', { onclick: backup }, icon('download', 16), h('span', {}, 'Sauvegarde complète (.svproj)')),
 ))));
   upd();
 }
