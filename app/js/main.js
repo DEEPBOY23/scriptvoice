@@ -22,7 +22,7 @@ let fontsB64 = null;
 
 // ---------------------------------------------------------------------------
 // Thème
-function applyNameColors() { document.body.classList.toggle('names-color', prefs.get('colorNames', true)); }
+function applyNameColors() { document.body.classList.toggle('names-color', prefs.get('colorNames', true)); document.body.classList.toggle('lines-color', prefs.get('colorLines', true)); }
 function applyTheme() {
   const t = prefs.get('theme', 'auto');
   if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
@@ -258,7 +258,7 @@ function renderTab() {
 
 // ---------------------------------------------------------------------------
 // Onglet Écrire
-let readMode = false;
+let readMode = false;   // false | true (lecture acteurs) | 'source' (texte d'origine)
 function renderWrite(c) {
   const types = ['scene', 'action', 'character', 'paren', 'dialogue', 'transition'];
   const keep = (ev) => ev.preventDefault();          // garde le clavier ouvert sur mobile
@@ -272,10 +272,16 @@ function renderWrite(c) {
   const head = h('div.write-head', {},
     h('div.seg.small', { role: 'tablist' },
       h('button', { class: readMode ? '' : 'on', onclick: () => { readMode = false; renderTab(); } }, 'Scénario'),
-      h('button', { class: readMode ? 'on' : '', onclick: () => { readMode = true; renderTab(); } }, 'Lecture acteurs')),
+      h('button', { class: readMode === true ? 'on' : '', onclick: () => { readMode = true; renderTab(); } }, 'Lecture acteurs'),
+      P.sources?.length ? h('button', { class: readMode === 'source' ? 'on' : '', onclick: () => { readMode = 'source'; renderTab(); } }, 'Texte d\'origine') : null),
+    h('label.check.small.colorlines', { title: 'Chaque réplique dans la couleur de son personnage' }, h('input', { type: 'checkbox', checked: prefs.get('colorLines', true), onchange: (e) => { prefs.set('colorLines', e.target.checked); applyNameColors(); } }), h('span', {}, 'Répliques en couleur')),
     flagged ? h('button.btn.warn', { onclick: () => review.open() }, icon('flag', 16), h('span', {}, `${flagged} à vérifier`)) : null,
     h('span.muted.dur', { title: 'Estimation indicative à partir des dialogues et des pauses' }, `≈ ${fmtDuration(estimateDuration(P))} · ${paginate(P, { paper: P.settings.paperSize }).pages.length} p.`));
   const side = sceneNav();
+  if (readMode === 'source') {
+    c.replaceChildren(h('div.write', {}, side, h('div.pagewrap', {}, head, sourceView())));
+    return;
+  }
   if (readMode) {
     c.replaceChildren(h('div.write', {}, side, h('div.pagewrap', {}, head, actorView())));
     return;
@@ -337,6 +343,47 @@ function actorView() {
 }
 
 // Barre de types collée au-dessus du clavier virtuel (mobile)
+// Texte d'origine, tel qu'il a été collé : chaque ligne marquée de la couleur du personnage auquel elle a été attribuée
+function sourceView() {
+  const list = P.sources || [];
+  const box = h('div.src-list');
+  const charOf = (n) => n && findCharacterByName(P, n);
+  for (const s of list) {
+    const parsed = parseScript(s.text, P);
+    const lines = s.text.replace(/\r\n?/g, '\n').split('\n');
+    const col = (n) => charOf(n)?.color;
+    // qui dit chaque ligne MAINTENANT (après vos corrections) : on retrouve la ligne dans le scénario, dans l'ordre
+    const spans = []; let sp = null;
+    for (const e of P.elements) {
+      if (e.type === 'character') sp = P.characters.find(c => c.id === e.charId)?.name || null;
+      else if (e.type === 'dialogue' || e.type === 'paren') spans.push({ t: norm(e.text), who: sp });
+      else { sp = null; spans.push({ t: norm(e.text), who: null }); }
+    }
+    let pos = 0;
+    const nowWho = lines.map((l, i) => {
+      const k = norm(l.replace(/^\s*[-–—•*#>]+\s*/, '').replace(/^[^:]{1,30}:\s*/, '').replace(/\*\*/g, '')).trim();
+      if (!k || k.length < 3) return undefined;
+      if (P.characters.some(c => norm(c.name) === k.replace(/\s*\(.*$/, '').replace(/:$/, '').trim())) return undefined;   // « NOM » seul
+      for (let j = pos; j < spans.length; j++) if (spans[j].t.includes(k)) { pos = j; return spans[j].who; }
+      return undefined;
+    });
+    // ligne « NOM » seule : couleur de la réplique qui suit
+    nowWho.forEach((w, i) => { if (w === undefined && parsed.rowWho[i] && nowWho[i + 1] !== undefined && norm(lines[i]).replace(/\s*\(.*$/, '') === norm(parsed.rowWho[i])) nowWho[i] = nowWho[i + 1]; });
+    const body = h('div.src-text', {}, lines.map((l, i) => {
+      const who = nowWho[i] !== undefined ? nowWho[i] : parsed.rowWho[i];
+      const row = h('div.src-line', { class: who ? 'w' : '' });
+      paintNames(row, l, P.characters.map(c => c.name), (n) => charOf(n)?.color || '#9aa0a6', false);
+      if (who && charOf(who)) { setCharColor(row, col(who), charOf(who).color2); row.title = charOf(who).name; }
+      return row;
+    }));
+    box.append(h('section.src', {},
+      h('div.src-head', {}, h('b', {}, 'Collé ' + (/^\d/.test(fmtDate(s.at)) ? 'le ' : '') + fmtDate(s.at)), h('span.muted.small', {}, ' · la bande de couleur montre à qui chaque ligne a été attribuée'),
+        h('button.icon-btn', { title: 'Oublier ce texte d\'origine', 'aria-label': 'Oublier ce texte d\'origine', onclick: async () => { if (!(await confirmBox('Oublier ce texte d\'origine ?', 'Le scénario n\'est pas modifié.', 'Oublier', true))) return; P.sources = P.sources.filter(x => x.id !== s.id); change({}); if (!P.sources.length) readMode = false; renderTab(); } }, icon('trash', 16))),
+      h('div.chips.src-legend', {}, P.characters.filter(c => parsed.names.some(n => charOf(n)?.id === c.id)).map(c => { const ch = h('span.chip.pchip', {}, h('i.dot'), c.name); setCharColor(ch, c.color, c.color2); return ch; })),
+      body));
+  }
+  return h('div.page.src-page', {}, box);
+}
 function placeToolbar() {
   const vv = window.visualViewport;
   if (!vv || placeToolbar.on) return;
@@ -355,6 +402,7 @@ function placeToolbar() {
 function pasteText(target, text, parsed = null) {
   openPaste({ getProject: () => P, change, text, parsed, onDone: async (els) => {
     if (!els.length) return;
+    keepSource(text);
     const { elements: added } = insertTake(P, els, target);
     change({ structural: true }); await save();
     pasteDraft = ''; pasteParsed = null; pasteExtra = []; pasteIgnore = [];
@@ -402,9 +450,9 @@ function pasteParse(txt) {
   return parseScript(txt, P, { extra: [...pasteExtra, ...listedNames(txt)], ignore: pasteIgnore });
 }
 // Surlignage des noms dans la zone de texte (calque derrière le texte, même police, même retour à la ligne)
-function paintNames(back, text, names, col) {
+function paintNames(back, text, names, col, nl = true) {
   const list = [...new Set(names.flatMap(n => [n, findCharacterByName(P, n)?.name].filter(Boolean)))].sort((a, b) => b.length - a.length);
-  if (!list.length) { back.textContent = text + '\n'; return; }
+  if (!list.length) { back.textContent = text + (nl ? '\n' : ''); return; }
   const re = new RegExp(`(?<![\\p{L}\\p{N}])(${list.map(escRe).join('|')})(?![\\p{L}\\p{N}])`, 'giu');
   const out = []; let i = 0;
   for (const m of text.matchAll(re)) {
@@ -412,7 +460,7 @@ function paintNames(back, text, names, col) {
     const mk = h('mark.nm', {}, m[0]); const n = names.find(x => norm(x) === norm(m[0])) || names.find(x => norm(findCharacterByName(P, x)?.name || '') === norm(m[0]));
     setCharColor(mk, col(n || m[0]), findCharacterByName(P, n || m[0])?.color2); out.push(mk); i = m.index + m[0].length;
   }
-  out.push(document.createTextNode(text.slice(i) + '\n'));
+  out.push(document.createTextNode(text.slice(i) + (nl ? '\n' : '')));
   back.replaceChildren(...out);
 }
 // Analyse modifiable : pour chaque réplique, on choisit qui parle ; une action peut devenir une réplique et inversement.
@@ -542,7 +590,13 @@ function renderPaste(c) {
     wrap, res));
   show();
 }
+// Texte d'origine gardé dans le projet (onglet Écrire → « Texte d'origine »), pour comparer avec le script annoté
+function keepSource(text) {
+  if (!text?.trim()) return;
+  P.sources = [{ id: uid('s_'), at: Date.now(), text: text.trim() }, ...(P.sources || [])].slice(0, 20);
+}
 async function insertScript(parsed, target) {
+  keepSource(parsed.text);
   const { elements, created } = materialize(parsed, P, (n) => addCharacter(P, n, { provisional: P.nameKind === 'provisoire' }));
   const { elements: added } = insertTake(P, elements, target);
   change({ structural: true }); await save();
@@ -556,6 +610,7 @@ async function insertScript(parsed, target) {
 function pasteIntoEditor(cur, text) {
   const parsed = parseScript(text, P, { extra: listedNames(text) });
   if (!parsed.names.length && !parsed.scenes) return false;           // texte simple : collage normal
+  keepSource(text);
   const { elements, created } = materialize(parsed, P, (n) => addCharacter(P, n, { provisional: P.nameKind === 'provisoire' }));
   let at = P.elements.findIndex(e => e.id === cur.id);
   if (at < 0) at = P.elements.length - 1;

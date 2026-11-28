@@ -1,6 +1,6 @@
 // Éditeur de scénario par blocs : un champ par élément, mise en forme automatique.
 import { h, icon, toast, setCharColor } from './ui.js';
-import { TYPES, TYPE_LABELS, TYPE_SHORT, el, displayText, findCharacterByName, addCharacter, norm, formatSceneHeading } from './model.js';
+import { TYPES, TYPE_LABELS, TYPE_SHORT, el, displayText, findCharacterByName, addCharacter, norm, formatSceneHeading, reassignPart, mergeWithPrevious } from './model.js';
 
 const NEXT = { scene: 'action', action: 'action', character: 'dialogue', paren: 'dialogue', dialogue: 'character', transition: 'scene' };
 const CYCLE = ['action', 'character', 'paren', 'dialogue', 'transition', 'scene'];
@@ -45,6 +45,13 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
         h('button.mini.no', { title: 'Refuser la suggestion', 'aria-label': 'Refuser', onclick: () => removeEl(e.id, false) }, icon('x', 14))) : null,
     );
     if (e.type === 'character') { const c = P().characters.find(c => c.id === e.charId); if (c) setCharColor(r, c.color, c.color2); }
+    // réplique et indication : couleur de leur personnage (bande à gauche), pour voir qui dit quoi
+    if (e.type === 'dialogue' || e.type === 'paren') {
+      const els = P().elements; let k = els.indexOf(e) - 1;
+      while (els[k]?.type === 'paren' || els[k]?.type === 'dialogue') k--;
+      const c = els[k]?.type === 'character' && P().characters.find(c => c.id === els[k].charId);
+      if (c) { setCharColor(r, c.color, c.color2); r.classList.add('spk'); }
+    }
     return r;
   }
 
@@ -107,7 +114,9 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     closeAc();
     if (!list.length || (!all && list.length === 1 && norm(list[0].name) === q) || (all && list.length < 2)) return;
     const cur = list.findIndex(c => c.id === e.charId);
+    const tap = (fn) => ({ onmousedown: (ev) => { ev.preventDefault(); fn(); }, ontouchstart: (ev) => { ev.preventDefault(); fn(); } });
     ac = { e, t, list, sel: Math.max(0, cur), box: h('div.ac', { role: 'listbox', class: all ? 'ac-who' : '' }, all ? h('div.ac-head', {}, 'Qui parle ? Touchez pour changer') : null,
+      all && canMerge(e.id) ? h('button.ac-merge', { type: 'button', ...tap(() => { closeAc(); doMerge(e.id); }) }, '⤒ Recoller à la réplique d\'avant') : null,
       list.map((c, i) => h('button.ac-item', { role: 'option', class: (i === Math.max(0, cur) ? 'sel ' : '') + (c.id === e.charId ? 'cur' : ''), onmousedown: (ev) => { ev.preventDefault(); pickAc(i); }, ontouchstart: (ev) => { ev.preventDefault(); pickAc(i); } }, h('i.dot', { style: { background: c.color2 ? `linear-gradient(135deg, ${c.color}, ${c.color2})` : c.color } }), c.name))) };
     t.closest('.row').append(ac.box);
   }
@@ -239,6 +248,58 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     p.elements.splice(end + 1, 0, n);
     change({ structural: true }); render(); focus(n.id);
   }
+
+  // --- Sélection d'un passage : le donner à un autre personnage, ou recoller à la réplique d'avant
+  const canMerge = (id) => { const t = { ...P(), elements: P().elements.map(x => ({ ...x })) }; return !!mergeWithPrevious(t, id); };
+  function doMerge(id) {
+    const t = document.activeElement; if (t?.closest?.('.script') === root) { const cur = P().elements.find(x => x.id === focusedId); if (cur) commitField(cur, t); t.blur(); }
+    const keep = mergeWithPrevious(P(), id);
+    if (!keep) return toast('Rien à recoller avant.');
+    change({ structural: true }); render(); toast('Répliques recollées.'); setTimeout(() => focus(keep), 60);
+  }
+  let selInfo = null;
+  const selbar = h('div.selbar', { hidden: true, role: 'toolbar', 'aria-label': 'Passage sélectionné' });
+  document.querySelectorAll('.selbar').forEach(b => b.remove());   // barre d'un projet ouvert avant
+  document.body.append(selbar);
+  const vv = window.visualViewport;
+  const placeBar = () => selbar.style.setProperty('--vvtop', (vv?.offsetTop || 0) + 'px');
+  vv?.addEventListener('scroll', placeBar); vv?.addEventListener('resize', placeBar);
+  function drawSelbar() {
+    const p = P();
+    const tap = (fn) => ({ type: 'button', onpointerdown: (ev) => { ev.preventDefault(); fn(); }, onclick: (ev) => ev.preventDefault() });
+    const dot = (c) => h('i.dot', { style: { background: c.color2 ? `linear-gradient(135deg, ${c.color}, ${c.color2})` : c.color } });
+    selbar.replaceChildren(
+      h('span.selbar-l', {}, 'Donner ce passage à'),
+      h('div.selbar-btns', {},
+        p.characters.map(c => h('button.selbar-b', tap(() => giveTo(c.id)), dot(c), c.name)),
+        h('button.selbar-b', tap(() => giveTo('action')), 'Action'),
+        canMerge(selInfo.e.id) ? h('button.selbar-b', tap(() => { hideSel(); doMerge(selInfo.e.id); }), '⤒ Recoller avant') : null,
+        h('button.selbar-x', { ...tap(hideSel), 'aria-label': 'Fermer' }, icon('x', 14))));
+  }
+  function hideSel() { selbar.hidden = true; selInfo = null; }
+  function giveTo(target) {
+    if (!selInfo) return;
+    const { e, t, start, end } = selInfo;
+    commitField(e, t);
+    const id = reassignPart(P(), e.id, start, end, target);
+    hideSel();
+    if (!id) return toast(target === 'action' ? 'C\'est déjà une action.' : 'Ce passage est déjà à ce personnage.');
+    t.value = e.text;            // le champ quitté ne doit pas remettre l'ancien texte
+    t.blur();
+    change({ structural: true }); render();
+    const c = P().characters.find(x => x.id === target);
+    toast(target === 'action' ? 'Passage mis en action.' : `Passage donné à ${c?.name}.`);
+    setTimeout(() => root.querySelector(`[data-id="${id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 80);
+  }
+  document.addEventListener('selectionchange', () => {
+    const t = document.activeElement;
+    if (!t || t.tagName !== 'TEXTAREA' || t.closest('.script') !== root) { if (selInfo && !selbar.matches(':hover')) setTimeout(() => { if (document.activeElement?.closest?.('.script') !== root) hideSel(); }, 200); return; }
+    const e = P().elements.find(x => x.id === t.closest('.row')?.dataset.id);
+    if (!e || !['dialogue', 'action'].includes(e.type) || t.selectionEnd - t.selectionStart < 1 || !t.value.slice(t.selectionStart, t.selectionEnd).trim()) { if (selInfo) hideSel(); return; }
+    const changed = !selInfo || selInfo.e !== e;
+    selInfo = { e, t, start: t.selectionStart, end: t.selectionEnd };
+    if (changed || selbar.hidden) { drawSelbar(); placeBar(); selbar.hidden = false; }
+  });
 
   return {
     el: root, render, focus, setType: (t) => focusedId ? setType(focusedId, t) : newAfter(null, t), insertParen, addScene, newAfter,

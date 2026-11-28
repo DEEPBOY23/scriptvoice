@@ -260,3 +260,64 @@ export function readableOn(hex, bg = '#ffffff', min = 3.2) {
   return rgbToHex(rgb);
 }
 export { hexToRgb };
+
+// Donner un morceau d'une réplique (ou d'une action) à un autre personnage — ou en faire une action.
+// Le texte avant reste à sa place, le morceau devient une réplique de `target` ('action' = action),
+// le texte après reste au personnage d'origine. Renvoie l'id de l'élément créé pour le morceau.
+export function reassignPart(p, elId, start, end, target) {
+  const els = p.elements;
+  const idx = els.findIndex(e => e.id === elId);
+  const e = els[idx];
+  if (!e || !['dialogue', 'action'].includes(e.type)) return null;
+  const text = e.text || '';
+  const before = text.slice(0, start).trim(), mid = text.slice(start, end).trim(), after = text.slice(end).trim();
+  if (!mid) return null;
+  // personnage qui dit cette réplique (on remonte les indications)
+  let ci = idx - 1;
+  while (e.type === 'dialogue' && els[ci]?.type === 'paren') ci--;
+  const charEl = e.type === 'dialogue' && els[ci]?.type === 'character' ? els[ci] : null;
+  const orig = charEl ? charEl.charId : 'action';
+  if (target === orig) return null;
+  const speech = (who, t) => who === 'action' ? [el('action', t)] : [el('character', '', { charId: who }), el('dialogue', t)];
+  // bloc remplacé : [personnage + indications + réplique] si rien ne reste devant, sinon la réplique seule
+  let from = idx, keep = [];
+  if (before) { e.text = before; from = idx + 1; }
+  else if (charEl) from = ci;
+  const parens = !before && charEl ? els.slice(ci + 1, idx) : [];
+  const midEls = speech(target, mid);
+  if (parens.length && target !== 'action') midEls.splice(1, 0, ...parens);
+  const afterEls = after ? (orig === 'action' ? [el('action', after)] : speech(orig, after)) : [];
+  // le morceau va au personnage qui parlait juste avant : on l'ajoute à sa réplique
+  const prev = els[from - 1];
+  let prevSpeaker = null;
+  if (prev?.type === 'dialogue') { let k = from - 2; while (els[k]?.type === 'paren') k--; if (els[k]?.type === 'character') prevSpeaker = els[k].charId; }
+  if (!before && prev && ((target === 'action' && prev.type === 'action') || (target !== 'action' && prevSpeaker === target && !parens.length))) {
+    prev.text += (target === 'action' ? '\n' : ' ') + mid;
+    keep = [];
+    els.splice(from, idx + 1 - from, ...afterEls);
+    return prev.id;
+  }
+  els.splice(from, before ? 0 : idx + 1 - from, ...midEls, ...afterEls);
+  return midEls[midEls.length - 1].id;
+}
+
+// Recoller une réplique (ou une action) à celle d'avant, quand elle a été coupée par erreur.
+// La réplique d'avant garde son personnage ; les indications « (…) » sont gardées dans le texte.
+export function mergeWithPrevious(p, elId) {
+  const els = p.elements;
+  let idx = els.findIndex(e => e.id === elId);
+  if (idx < 0) return null;
+  // on travaille sur le bloc entier : [personnage, indications…, réplique]
+  if (els[idx].type === 'character') { let j = idx + 1; while (els[j]?.type === 'paren') j++; if (els[j]?.type !== 'dialogue') return null; idx = j; }
+  if (els[idx].type === 'paren') { let j = idx; while (els[j]?.type === 'paren') j++; if (els[j]?.type !== 'dialogue') return null; idx = j; }
+  const e = els[idx];
+  if (!['dialogue', 'action'].includes(e.type)) return null;
+  let start = idx;
+  if (e.type === 'dialogue') { while (els[start - 1]?.type === 'paren') start--; if (els[start - 1]?.type === 'character') start--; }
+  const prev = els[start - 1];
+  if (!prev || !['dialogue', 'action'].includes(prev.type)) return null;
+  const parens = els.slice(start, idx).filter(x => x.type === 'paren').map(x => `(${x.text})`);
+  prev.text = [prev.text, ...parens, e.text].filter(Boolean).join(prev.type === 'action' && e.type === 'action' ? '\n' : ' ');
+  els.splice(start, idx + 1 - start);
+  return prev.id;
+}

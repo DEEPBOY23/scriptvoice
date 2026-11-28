@@ -131,7 +131,11 @@ export function parseScript(text, project = { characters: [] }, { extra = [], ig
   };
   const action = (t) => { const last = out[out.length - 1]; if (last?.type === 'action' && !last.gap) last.text += '\n' + t; else out.push(el('action', t)); lastName = null; };
 
+  // pour chaque ligne du texte d'origine : qui parle (sert à colorer le texte d'origine dans « Écrire »)
+  const rowWho = [];
+  const whoNow = () => { const last = out[out.length - 1]; if (!last || !['character', 'dialogue', 'paren'].includes(last.type)) return null; for (let k = out.length - 1; k >= 0; k--) if (out[k].type === 'character') return out[k].name; return null; };
   for (let i = 0; i < rows.length; i++) {
+    if (i > 0) rowWho[i - 1] = rows[i - 1].l ? whoNow() : null;
     const { l, header, italic } = rows[i];
     if (!l || /^(-{3,}|\*{3,}|_{3,}|={3,})$/.test(l)) { speaker = null; const last = out[out.length - 1]; if (last) last.gap = true; continue; }
     if (/^personnages?\s*:/i.test(l)) continue;          // « Personnages : Lucas, Emma » : la liste, pas du texte
@@ -186,6 +190,7 @@ export function parseScript(text, project = { characters: [] }, { extra = [], ig
     }
     action(l);
   }
+  if (rows.length) rowWho[rows.length - 1] = rows[rows.length - 1].l ? whoNow() : null;
   out.forEach(e => delete e.gap);
   // une ligne de personnage sans rien derrière n'a pas de sens
   const elements = out.filter((e, k) => e.type !== 'character' || ['dialogue', 'paren'].includes(out[k + 1]?.type));
@@ -193,7 +198,7 @@ export function parseScript(text, project = { characters: [] }, { extra = [], ig
   for (const e of elements) if (e.type === 'character' && !names.some(n => nameKey(n) === nameKey(e.name))) names.push(e.name);
   const dashLines = elements.filter(e => e.type === 'action' && /^[—–-]\s|^[«"“]/m.test(e.text)).length;
   return {
-    elements, names, dashLines,
+    elements, names, dashLines, rowWho,
     replies: elements.filter(e => e.type === 'character').length,
     scenes: elements.filter(e => e.type === 'scene').length,
   };

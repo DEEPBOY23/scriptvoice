@@ -573,3 +573,27 @@ body.names-color .cg.t-character .fld, body.names-color .cg .char-name, body.nam
 :root[data-theme="dark"] .who-sel { color: var(--cc-on-dark, var(--ink)); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .who-sel { color: var(--cc-on-dark, var(--ink)); } }
 @media (max-width: 600px) { .an-reply, .an-action { grid-template-columns: 1fr; gap: 4px; } .an-text { padding-top: 0; } }
+
+/* ---- 1.9 : passage sélectionné -> donner à un personnage ---- */
+.selbar { position: fixed; left: 50%; top: calc(var(--vvtop, 0px) + max(8px, env(safe-area-inset-top))); transform: translateX(-50%); z-index: 70; width: min(calc(100vw - 16px), 720px);
+  background: var(--surface); border: 1px solid var(--line2); border-radius: 14px; box-shadow: var(--shadow); padding: 8px 10px; display: grid; gap: 6px; font-family: var(--sans); }
+.selbar[hidden] { display: none; }
+.selbar-l { font: 600 11px var(--sans); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.selbar-btns { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.selbar-b { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line2); background: var(--surface2); font: 700 13px var(--mono); cursor: pointer; color: var(--ink); }
+.selbar-x { flex: none; margin-left: auto; border: 0; background: none; color: var(--muted); padding: 0 6px; cursor: pointer; }
+.ac-merge { flex-basis: 100%; text-align: left; border: 1px dashed var(--line2); background: none; border-radius: 8px; padding: 8px 10px; font: 600 12px var(--sans); color: var(--ink2); cursor: pointer; margin-bottom: 2px; }
+
+/* ---- répliques en couleur + texte d'origine ---- */
+body.lines-color .row.spk .fld { background: color-mix(in srgb, var(--cc) 9%, transparent); box-shadow: -5px 0 0 -1px var(--cc); border-radius: 0 6px 6px 0; }
+body.lines-color .row.spk.cg .fld { background: linear-gradient(90deg, color-mix(in srgb, var(--cc) 10%, transparent), color-mix(in srgb, var(--cc2) 10%, transparent)); }
+.colorlines { margin-left: 4px; font-size: 13px; }
+.src-page { padding-top: 18px; }
+.src-list { display: grid; gap: 22px; }
+.src-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.src-head .icon-btn { margin-left: auto; }
+.src-legend { margin-bottom: 10px; }
+.src-text { font: 14px/1.55 var(--mono); display: grid; gap: 1px; }
+.src-line { white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.55em; padding: 1px 8px; border-left: 4px solid transparent; }
+.src-line.w { border-left-color: var(--cc); background: color-mix(in srgb, var(--cc) 9%, transparent); }
+.src-line mark.nm { color: inherit; font-weight: 700; padding: 0 2px; }
