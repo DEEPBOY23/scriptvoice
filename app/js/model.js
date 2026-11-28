@@ -332,11 +332,11 @@ export function splitAt(p, elId, pos) {
   const before = (e.text || '').slice(0, pos).trim(), after = (e.text || '').slice(pos).trim();
   if (!before || !after) return null;
   e.text = before;
-  if (e.type === 'action') { const a = el('action', after); els.splice(idx + 1, 0, a); return a.id; }
+  if (e.type === 'action') { const a = el('action', after, e.cat ? { cat: e.cat } : {}); els.splice(idx + 1, 0, a); return a.id; }
   let ci = idx - 1;
   while (els[ci]?.type === 'paren') ci--;
   const c = el('character', '', { charId: els[ci]?.type === 'character' ? els[ci].charId : null });
-  els.splice(idx + 1, 0, c, el('dialogue', after));
+  els.splice(idx + 1, 0, c, el('dialogue', after, e.cat ? { cat: e.cat } : {}));
   return c.id;
 }
 
@@ -430,11 +430,7 @@ export function pieceAs(p, elId, start, end, cat) {
   if (!e || !['dialogue', 'action'].includes(e.type)) return null;
   const text = e.text || '';
   if (!text.slice(start, end).trim()) return null;
-  // sélection au doigt souvent approximative : on la cale sur des mots entiers, ponctuation comprise
-  const S = (c) => c != null && /\S/.test(c);
-  while (start > 0 && S(text[start - 1]) && S(text[start])) start--;
-  while (end < text.length && S(text[end - 1]) && S(text[end])) end++;
-  const punct = text.slice(end).match(/^\s*[.,;:!?…»)]+/); if (punct) end += punct[0].length;
+  [start, end] = snapWords(text, start, end);
   if (cat === 'action' && e.type === 'dialogue') {
     const id = reassignPart(p, elId, start, end, 'action');
     const a = p.elements.find(x => x.id === id);
@@ -451,4 +447,50 @@ export function pieceAs(p, elId, start, end, cat) {
   }
   categorize(p, midId, cat);
   return midId;
+}
+
+// sélection au doigt souvent approximative : on la cale sur des mots entiers, ponctuation comprise
+function snapWords(text, start, end) {
+  const S = (c) => c != null && /\S/.test(c);
+  while (start > 0 && S(text[start - 1]) && S(text[start])) start--;
+  while (end < text.length && S(text[end - 1]) && S(text[end])) end++;
+  const punct = text.slice(end).match(/^\s*[.,;:!?…»)]+/); if (punct) end += punct[0].length;
+  return [start, end];
+}
+
+// « C'est une réplique » : une ligne (ou un morceau) non identifiée devient une réplique.
+// Renvoie { charElId, ask } : l'élément « personnage » de la réplique, et ask = il faut choisir qui parle.
+export function toReply(p, elId, start = 0, end = Infinity) {
+  const els = p.elements;
+  const e = els.find(x => x.id === elId);
+  if (!e || !['dialogue', 'action'].includes(e.type)) return null;
+  const text = e.text || '';
+  end = Math.min(end, text.length);
+  if (end <= start) { start = 0; end = text.length; }
+  [start, end] = snapWords(text, start, end);
+  const before = text.slice(0, start).trim(), mid = text.slice(start, end).trim(), after = text.slice(end).trim();
+  if (!mid) return null;
+  if (e.type === 'dialogue') {
+    if (!before && !after) {                       // toute la réplique : on enlève ACT/REACT et on propose de vérifier qui parle
+      delete e.cat; delete e.was;
+      const b = blockOf(p, e.id), c = els[b.start];
+      return c.type === 'character' ? { charElId: c.id, ask: !c.charId } : null;
+    }
+    if (after) splitAt(p, elId, end);
+    if (!before) { delete e.cat; const b = blockOf(p, e.id), c = els[b.start]; return c.type === 'character' ? { charElId: c.id, ask: true } : null; }
+    const cid = splitAt(p, elId, start);
+    const ci = els.findIndex(x => x.id === cid);
+    els[ci].charId = null; delete els[ci + 1].cat;
+    return { charElId: cid, ask: true };
+  }
+  // action -> réplique (le personnage d'origine revient s'il est connu)
+  const i = els.indexOf(e);
+  const c = el('character', '', { charId: (!before && !after && e.was) || null });
+  const d = el('dialogue', mid);
+  const out = [];
+  if (before) out.push(el('action', before, e.cat ? { cat: e.cat } : {}));
+  out.push(c, d);
+  if (after) out.push(el('action', after, e.cat ? { cat: e.cat } : {}));
+  els.splice(i, 1, ...out);
+  return { charElId: c.id, ask: !c.charId };
 }

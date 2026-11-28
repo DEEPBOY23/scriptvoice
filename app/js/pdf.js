@@ -63,7 +63,7 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
       else if (!['dialogue', 'paren', 'blank'].includes(ln.type)) speaker = null;
       if (ln.type === 'blank' || !ln.text) return;
       const colored = colorNames && ln.type === 'character' && inkFor[ln.charId];
-      if (colorNames && tintLines && speaker && tintFor[speaker] && ['dialogue', 'paren'].includes(ln.type)) {
+      if (colorNames && tintLines && speaker && tintFor[speaker] && ['dialogue', 'paren'].includes(ln.type) && !ln.italic) {
         doc.setFillColor(...tintFor[speaker]);
         doc.rect(lineX(ln) - 0.05, TOP + row * LINE + 0.01, ln.text.length * CW + 0.1, LINE, 'F');
       }

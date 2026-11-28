@@ -1,6 +1,6 @@
 // Éditeur de scénario par blocs : un champ par élément, mise en forme automatique.
 import { h, icon, toast, setCharColor, modal, confirmBox } from './ui.js';
-import { TYPES, TYPE_LABELS, TYPE_SHORT, el, displayText, findCharacterByName, addCharacter, norm, formatSceneHeading, reassignPart, mergeWithPrevious, splitAt, categorize, pieceAs, blockOf, neighbours, moveHeadUp, moveTailDown, deleteBlock } from './model.js';
+import { TYPES, TYPE_LABELS, TYPE_SHORT, el, displayText, findCharacterByName, addCharacter, norm, formatSceneHeading, reassignPart, mergeWithPrevious, splitAt, categorize, pieceAs, toReply, blockOf, neighbours, moveHeadUp, moveTailDown, deleteBlock } from './model.js';
 
 const NEXT = { scene: 'action', action: 'action', character: 'dialogue', paren: 'dialogue', dialogue: 'character', transition: 'scene' };
 const CYCLE = ['action', 'character', 'paren', 'dialogue', 'transition', 'scene'];
@@ -50,8 +50,10 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     const press = (fn) => (ev) => { ev.preventDefault(); fn(); };
     return h('div.rowbar', {},
       h('button.rb-btn.rb-clip', { type: 'button', hidden: true, onpointerdown: press(() => cutSel(e, t)) }, icon('scissors', 15), h('span', {}, 'Couper')),
-      h('button.rb-btn.rb-sel.rb-i', { type: 'button', hidden: true, onpointerdown: press(() => pieceTo(e, t, 'action')) }, h('span', {}, '→ Action')),
-      h('button.rb-btn.rb-sel.rb-i', { type: 'button', hidden: true, onpointerdown: press(() => pieceTo(e, t, 'reaction')) }, h('span', {}, '→ Réaction')),
+      h('span.rb-cats', {},
+        h('button.rb-btn.rb-cat', { type: 'button', 'data-cat': 'reply', title: 'C\'est une réplique : choisir qui parle', onpointerdown: press(() => pieceTo(e, t, 'reply')) }, h('span', {}, 'Réplique')),
+        h('button.rb-btn.rb-cat', { type: 'button', 'data-cat': 'action', title: 'C\'est une action (italique)', onpointerdown: press(() => pieceTo(e, t, 'action')) }, h('span', {}, 'ACT')),
+        h('button.rb-btn.rb-cat', { type: 'button', 'data-cat': 'reaction', title: 'C\'est une réaction (italique)', onpointerdown: press(() => pieceTo(e, t, 'reaction')) }, h('span', {}, 'REACT'))),
       h('button.rb-btn.rb-paste', { type: 'button', hidden: true, onpointerdown: press(() => pasteClip(e, t)) }, icon('file', 15), h('span.rb-paste-l')),
       h('button.rb-btn.rb-cut', { type: 'button', onpointerdown: press(() => cutAt(e, t)) }, h('span.rb-split', { 'aria-hidden': 'true' }, '⇅'), h('span', {}, 'Séparer ici')),
       h('button.rb-btn.rb-name', { type: 'button', hidden: true, onpointerdown: press(() => makeSpeaker(e, t)) }, icon('users', 15), h('span.rb-name-l')),
@@ -65,7 +67,9 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     if (n) bar.querySelector('.rb-name-l').textContent = `${n.name.toUpperCase()} parle ici`;
     const hasSel = t.selectionEnd - t.selectionStart > 0 && !!t.value.slice(t.selectionStart, t.selectionEnd).trim();
     bar.querySelector('.rb-clip').hidden = !hasSel;
-    bar.querySelectorAll('.rb-sel').forEach(b => b.hidden = !hasSel);
+    const cur = e.type === 'action' ? (e.cat === 'action' ? 'action' : 'none') : e.cat === 'reaction' ? 'reaction' : 'reply';
+    bar.querySelectorAll('.rb-cat').forEach(b => b.classList.toggle('on', !hasSel && b.dataset.cat === cur));
+    bar.querySelector('.rb-cats').classList.toggle('sel', hasSel);
     bar.querySelector('.rb-paste').hidden = !clip || hasSel;
     if (clip) bar.querySelector('.rb-paste-l').textContent = `Coller « ${clip.length > 18 ? clip.slice(0, 17) + '…' : clip} »`;
     bar.querySelector('.rb-cut').hidden = hasSel;
@@ -84,13 +88,27 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     hideSel(); updateBar(e, t);
     toast('Passage coupé. Touchez une réplique, placez le curseur, puis « Coller ».');
   }
+  // Réplique / ACT / REACT : sur le morceau sélectionné, sinon sur toute la ligne
   function pieceTo(e, t, cat) {
-    const a = t.selectionStart, b = t.selectionEnd;
+    let a = t.selectionStart, b = t.selectionEnd;
+    const piece = b > a && t.value.slice(a, b).trim();
     commitField(e, t);
-    const id = pieceAs(P(), e.id, a, b, cat);
-    if (!id) return toast('Sélectionnez d\'abord un morceau de la réplique.');
+    if (!piece) { a = 0; b = (e.text || '').length; }
+    const p = P();
+    if (cat === 'reply') {
+      const r = toReply(p, e.id, a, b);
+      if (!r) return;
+      hideSel(); change({ structural: true }); render();
+      const ce = p.elements.find(x => x.id === r.charElId);
+      const f = root.querySelector(`[data-id="${r.charElId}"] textarea`);
+      if (f && ce) { f.focus({ preventScroll: true }); showAc(ce, f, true); reveal(f.closest('.row')); }
+      toast(r.ask ? 'C\'est une réplique : choisissez qui parle (en haut).' : 'C\'est une réplique. Vérifiez qui parle en haut.');
+      return;
+    }
+    const id = piece ? pieceAs(p, e.id, a, b, cat) : (categorize(p, e.id, cat) ? e.id : null);
+    if (!id) return toast(cat === 'reaction' ? 'Aucun personnage au-dessus à qui donner cette réaction.' : 'C\'est déjà le cas.');
     hideSel(); change({ structural: true }); render();
-    toast(cat === 'action' ? 'Morceau sorti du dialogue : c\'est une action (ACT).' : 'Morceau classé en réaction (REACT).');
+    toast(cat === 'action' ? (piece ? 'Morceau sorti du dialogue : c\'est une action (ACT).' : 'Ligne classée en action (ACT).') : (piece ? 'Morceau classé en réaction (REACT).' : 'Ligne classée en réaction (REACT).'));
     const r = root.querySelector(`[data-id="${id}"]`); if (r) reveal(r);
   }
   function pasteClip(e, t) {

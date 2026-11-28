@@ -110,3 +110,13 @@ test('pieceAs : un morceau sélectionné devient action (hors dialogue) ou réac
   m.pieceAs(p, p.elements[1].id, 9, 19, 'reaction');
   assert.deepEqual(p.elements.map(e => [e.type, e.text || e.charId, e.cat]), [['character', A, undefined], ['dialogue', 'Bonjour.', undefined], ['character', A, undefined], ['dialogue', 'Il sourit.', 'reaction'], ['character', A, undefined], ['dialogue', 'Ça va ?', undefined]]);
 });
+
+test('toReply : une action ou un morceau devient une réplique (qui parle ? à choisir)', async () => {
+  const m = await import('../app/js/model.js');
+  const p = m.newProject({ characters: ['A'] });
+  p.elements = [m.el('action', 'Il entre. Salut toi. Il sort.')];
+  const r = m.toReply(p, p.elements[0].id, 10, 19);
+  assert.equal(r.ask, true);
+  assert.deepEqual(p.elements.map(e => [e.type, e.text || e.charId]), [['action', 'Il entre.'], ['character', null], ['dialogue', 'Salut toi.'], ['action', 'Il sort.']]);
+  assert.equal(p.elements[1].id, r.charElId);
+});
