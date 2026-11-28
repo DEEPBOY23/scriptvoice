@@ -87,6 +87,7 @@ addEventListener('keydown', (ev) => {
 // ---------------------------------------------------------------------------
 // Routeur
 function route() {
+  editor?.selectMode(false);
   const m = location.hash.match(/^#\/p\/([^/]+)(?:\/(\w+))?/);
   if (m) return openProject(m[1], m[2] || 'write');
   P = null; return renderHome();
@@ -250,6 +251,7 @@ async function openProject(id, tab) {
 }
 
 function renderTab() {
+  if (curTab !== 'write' || readMode) editor?.selectMode(false);
   const c = app.querySelector('.content');
   if (!c) return;
   ({ write: renderWrite, paste: renderPaste, chars: renderChars, scenes: renderScenes, export: renderExport })[curTab](c);
@@ -277,6 +279,7 @@ function renderWrite(c) {
       h('button', { class: readMode ? '' : 'on', onclick: () => { readMode = false; renderTab(); } }, 'Scénario'),
       h('button', { class: readMode === true ? 'on' : '', onclick: () => { readMode = true; renderTab(); } }, 'Lecture acteurs'),
       P.sources?.length ? h('button', { class: readMode === 'source' ? 'on' : '', onclick: () => { readMode = 'source'; renderTab(); } }, 'Texte d\'origine') : null),
+    readMode ? null : h('button.btn.small.selbtn', { class: editor.selecting ? 'on' : '', title: 'Choisir des répliques pour les classer en action ou en réaction', onclick: (ev) => { editor.selectMode(!editor.selecting); ev.currentTarget.classList.toggle('on', editor.selecting); } }, icon('check', 14), h('span', {}, 'Sélectionner')),
     h('label.check.small.colorlines', { title: 'Chaque réplique dans la couleur de son personnage' }, h('input', { type: 'checkbox', checked: prefs.get('colorLines', true), onchange: (e) => { prefs.set('colorLines', e.target.checked); applyNameColors(); } }), h('span', {}, 'Répliques en couleur')),
     flagged ? h('button.btn.warn', { onclick: () => review.open() }, icon('flag', 16), h('span', {}, `${flagged} à vérifier`)) : null,
     h('span.muted.dur', { title: 'Estimation indicative à partir des dialogues et des pauses' }, `≈ ${fmtDuration(estimateDuration(P))} · ${paginate(P, { paper: P.settings.paperSize }).pages.length} p.`));
@@ -338,7 +341,7 @@ function actorView() {
     if (!t) continue;
     if (e.type === 'character') cur = e.charId;
     else if (!['paren', 'dialogue'].includes(e.type)) cur = null;
-    const node = h('div.ar', { 'data-id': e.id, class: `a-${e.type}${cur && cur === hlChar && ['character', 'paren', 'dialogue'].includes(e.type) ? ' mine' : ''}` }, t);
+    const node = h('div.ar', { 'data-id': e.id, class: `a-${e.type}${e.cat ? ' cat-' + e.cat : ''}${cur && cur === hlChar && ['character', 'paren', 'dialogue'].includes(e.type) ? ' mine' : ''}` }, t);
     if (e.type === 'character') { const cc = P.characters.find(c => c.id === e.charId); setCharColor(node, cc?.color, cc?.color2); }
     body.append(node);
   }
@@ -757,7 +760,7 @@ function renderScenes(c) {
 async function fonts() {
   if (fontsB64) return fontsB64;
   const b64 = async (u) => { const b = new Uint8Array(await (await fetch(u)).arrayBuffer()); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); };
-  fontsB64 = { regular: await b64('fonts/CourierPrime-Regular.ttf'), bold: await b64('fonts/CourierPrime-Bold.ttf') };
+  fontsB64 = { regular: await b64('fonts/CourierPrime-Regular.ttf'), bold: await b64('fonts/CourierPrime-Bold.ttf'), italic: await b64('fonts/CourierPrime-Italic.ttf') };
   return fontsB64;
 }
 async function makePDF(opts) {
@@ -844,7 +847,9 @@ async function boot() {
   if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
   navigator.storage?.persist?.().catch(() => {});
   if (/^#(pair|.*&pc=)/.test(location.hash)) history.replaceState(null, '', location.pathname);   // ancien lien d'appairage avec le Mac
-  addEventListener('resize', () => editor?.autosizeAll());
+  document.addEventListener('sv-selectmode', (ev) => document.querySelectorAll('.selbtn').forEach(b => b.classList.toggle('on', ev.detail)));
+  let lastW = innerWidth;   // Safari change la hauteur en défilant : on ne recalcule que si la largeur change
+  addEventListener('resize', () => { if (innerWidth !== lastW) { lastW = innerWidth; editor?.autosizeAll(); } });
   route();
 }
 boot();

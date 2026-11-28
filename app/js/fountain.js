@@ -25,12 +25,12 @@ export function toFountain(p, { elements = p.elements, notes = false, titlePage 
         break;
       case 'character': out.push(/[a-zà-ÿ]/.test(t) ? '@' + t : t); break;
       case 'paren': out.push(t); break;
-      case 'dialogue': out.push(t.replace(/\n\n+/g, '\n  \n')); break;
+      case 'dialogue': out.push(e.cat ? t.split('\n').map(l => l.trim() ? `*${l}*` : l).join('\n') : t.replace(/\n\n+/g, '\n  \n')); break;   // réaction : italique Fountain
       case 'transition': out.push('> ' + t); break;
       default: {
         // action : forcer si la ligne ressemble à un personnage ou un en-tête
         const lines = t.split('\n');
-        out.push(lines.map(l => (/^[^a-zà-ÿ]*[A-ZÀ-Ý][^a-zà-ÿ]*$/.test(l) || HEADING_RE.test(l)) ? '!' + l : l).join('\n'));
+        out.push(lines.map(l => e.cat && l.trim() ? `*${l}*` : (/^[^a-zà-ÿ]*[A-ZÀ-Ý][^a-zà-ÿ]*$/.test(l) || HEADING_RE.test(l)) ? '!' + l : l).join('\n'));
       }
     }
     prev = e;

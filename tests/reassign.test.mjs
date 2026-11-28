@@ -66,3 +66,26 @@ test('déplacer le début vers la réplique d\'au-dessus, la fin vers celle d\'e
   deleteBlock(p, p.elements[3].id);
   assert.deepEqual(view(p), ['DYLAN', "dialogue:Bon, t'es mort ? À cause de moi ?!"]);
 });
+
+test('categorize : action / réaction / réplique, en italique', async () => {
+  const m = await import('../app/js/model.js');
+  const { paginate } = await import('../app/js/paginate.js');
+  const p = m.newProject({ characters: ['Marius', 'Dylan'] });
+  const [M, D] = p.characters.map(c => c.id);
+  p.elements = [m.el('character', '', { charId: M }), m.el('dialogue', 'Passe la sauce.'), m.el('character', '', { charId: D }), m.el('dialogue', 'Il sort son arme.'), m.el('character', '', { charId: D }), m.el('dialogue', 'Non.')];
+  const arme = p.elements[3].id, non = p.elements[5].id;
+  assert.ok(m.categorize(p, arme, 'action'));
+  assert.deepEqual(p.elements.map(e => e.type), ['character', 'dialogue', 'action', 'character', 'dialogue']);
+  assert.equal(p.elements[2].cat, 'action');
+  assert.ok(m.categorize(p, non, 'reaction'));
+  assert.equal(p.elements[4].cat, 'reaction');
+  const lines = paginate(p, {}).pages.flatMap(pg => pg.lines);
+  assert.ok(lines.find(l => l.text === 'Il sort son arme.').italic);
+  assert.ok(lines.find(l => l.text === 'Non.').italic);
+  assert.ok(!lines.find(l => l.text === 'Passe la sauce.').italic);
+  // redevenir une réplique : le personnage d'origine revient
+  assert.ok(m.categorize(p, arme, null));
+  assert.deepEqual(p.elements.map(e => e.type), ['character', 'dialogue', 'character', 'dialogue', 'character', 'dialogue']);
+  assert.equal(p.elements[2].charId, D);
+  assert.equal(p.elements[3].cat, undefined);
+});

@@ -1,6 +1,6 @@
 // Éditeur de scénario par blocs : un champ par élément, mise en forme automatique.
 import { h, icon, toast, setCharColor, modal, confirmBox } from './ui.js';
-import { TYPES, TYPE_LABELS, TYPE_SHORT, el, displayText, findCharacterByName, addCharacter, norm, formatSceneHeading, reassignPart, mergeWithPrevious, splitAt, blockOf, neighbours, moveHeadUp, moveTailDown, deleteBlock } from './model.js';
+import { TYPES, TYPE_LABELS, TYPE_SHORT, el, displayText, findCharacterByName, addCharacter, norm, formatSceneHeading, reassignPart, mergeWithPrevious, splitAt, categorize, blockOf, neighbours, moveHeadUp, moveTailDown, deleteBlock } from './model.js';
 
 const NEXT = { scene: 'action', action: 'action', character: 'dialogue', paren: 'dialogue', dialogue: 'character', transition: 'scene' };
 const CYCLE = ['action', 'character', 'paren', 'dialogue', 'transition', 'scene'];
@@ -10,6 +10,10 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
   const root = h('div.script', { role: 'textbox', 'aria-label': 'Scénario', 'aria-multiline': 'true' });
   let focusedId = null;
   let ac = null; // autocomplétion
+  // mode « Sélectionner » : on touche des répliques pour les classer en action / réaction (italique)
+  let selecting = false, catbar = null;
+  const selected = new Set();
+  const CAT_LABEL = { action: 'Action', reaction: 'Réaction' };
   const P = () => getProject();
 
   function fieldValue(e) {
@@ -19,7 +23,18 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     return e.text || '';
   }
 
-  function autosize(ta) { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; }
+  // garde la page immobile pendant le calcul de hauteur (sinon iPhone la fait sauter)
+  function autosize(ta) { const y = window.scrollY; ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; if (window.scrollY !== y) window.scrollTo(0, y); }
+  // fait apparaître la ligne au-dessus du clavier et de la barre d'outils, sans bouger si elle est déjà visible
+  function reveal(row) {
+    if (!row) return;
+    const vv = window.visualViewport, r = row.getBoundingClientRect();
+    const tb = document.body.classList.contains('kb-open') && document.querySelector('.toolbar');
+    const top = (vv ? vv.offsetTop : 0) + 70;
+    const bottom = tb ? tb.getBoundingClientRect().top - 40 : (vv ? vv.offsetTop + vv.height : window.innerHeight) - 90;
+    if (r.bottom > bottom) window.scrollBy(0, Math.min(r.bottom - bottom, r.top - top));
+    else if (r.top < top) window.scrollBy(0, r.top - top);
+  }
 
   function row(e) {
     const flags = (e.flags || []).filter(f => !f.resolved);
@@ -36,7 +51,7 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
       commitField(e, ta);
       if (onPasteScript(e, t)) ev.preventDefault();
     });
-    const r = h('div.row', { class: `t-${e.type}${e.pending ? ' pending' : ''}${flags.length ? ' flagged' : ''}`, 'data-id': e.id },
+    const r = h('div.row', { class: `t-${e.type}${e.cat ? ' cat-' + e.cat : ''}${selected.has(e.id) ? ' picked' : ''}${e.pending ? ' pending' : ''}${flags.length ? ' flagged' : ''}`, 'data-id': e.id },
       h('span.tlabel', { 'aria-hidden': 'true' }, TYPE_SHORT[e.type]),
       ta,
       e.type === 'dialogue' || e.type === 'action' ? h('button.rep-btn', { type: 'button', title: 'Couper, déplacer, réécrire ou effacer cette réplique', onpointerdown: (ev) => { ev.preventDefault(); openSheet(e.id); } }, icon('dots', 14), h('span', {}, e.type === 'action' ? 'Action' : 'Réplique')) : null,
@@ -59,11 +74,17 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
   function render() {
     const p = P();
     const keepFocus = focusedId && document.activeElement?.closest?.('.script') === root ? { id: focusedId, pos: document.activeElement.selectionStart } : null;
+    // on garde la position de lecture : la page ne doit pas sauter quand le script est redessiné
+    const y = window.scrollY;
+    root.style.minHeight = root.offsetHeight + 'px';
     root.replaceChildren(...p.elements.map(row));
     if (!p.elements.length) root.append(h('div.empty-script', {}, h('p', {}, 'Page blanche.'), h('p.muted', {}, 'Tapez pour écrire, ou collez un script : les personnages sont reconnus en couleur.'),
       h('button.btn.primary', { onclick: () => { p.elements.push(el('scene', '')); change({ structural: true }); render(); focus(p.elements[0].id); } }, 'Commencer par une scène')));
-    requestAnimationFrame(() => root.querySelectorAll('textarea').forEach(autosize));
+    root.querySelectorAll('textarea').forEach(t => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; });
+    root.style.minHeight = '';
+    if (window.scrollY !== y) window.scrollTo(0, y);
     if (keepFocus) focus(keepFocus.id, keepFocus.pos);
+    if (selecting) paintPicked();
   }
 
   function ta(id) { return root.querySelector(`.row[data-id="${id}"] textarea`); }
@@ -74,7 +95,8 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     const at = pos == null ? t.value.length : Math.min(pos, t.value.length);
     try { t.setSelectionRange(at, at); } catch { /* */ }
     autosize(t);
-    t.closest('.row').scrollIntoView({ block: 'nearest' });
+    reveal(t.closest('.row'));
+    [350, 700].forEach(ms => setTimeout(() => { if (document.activeElement === t) reveal(t.closest('.row')); }, ms));   // clavier qui s'ouvre
   }
 
   function commitField(e, t) {
@@ -355,6 +377,10 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     const head = h('div.sh-head', {}, who ? (() => { const x = h('span.chip.pchip', {}, h('i.dot'), who.name); setCharColor(x, who.color, who.color2); return x; })() : h('span.chip', {}, e.type === 'action' ? 'Action' : 'Sans personnage'));
     const body = h('div.form.sheet', {},
       head,
+      h('div.sh-sec', {}, h('b', {}, 'C\'est…'),
+        h('div.seg.small.sh-cat', {}, [[null, 'Une réplique'], ['action', 'Une action'], ['reaction', 'Une réaction']].map(([k, l]) =>
+          h('button', { type: 'button', class: (e.cat || null) === k ? 'on' : '', onclick: () => { if (categorize(P(), id, k)) done(k ? `Classée en ${CAT_LABEL[k].toLowerCase()} (en italique).` : 'Redevenue une réplique.'); else if (k === 'reaction') toast('Aucun personnage au-dessus à qui donner cette réaction.'); } }, l))),
+        h('p.small.muted', {}, 'Action : ce qui se passe (indication). Réaction : ce que fait le personnage sans parler. Les deux passent en italique.')),
       h('div.sh-sec', {}, h('b', {}, 'Couper et déplacer'), wordsBox, acts),
       h('details.sh-sec', {}, h('summary', {}, h('b', {}, 'Réécrire la réplique')), ta,
         h('div.sh-row', {}, h('button.btn.small.primary', { type: 'button', onclick: () => { const v = ta.value.trim(); if (!v) return toast('Texte vide : utilisez « Effacer la réplique ».'); e.text = v; done('Réplique réécrite.'); } }, 'Enregistrer le texte'))),
@@ -363,6 +389,59 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
         h('button.btn.small.ghost-danger', { type: 'button', onclick: async () => { if (!(await confirmBox('Effacer cette réplique ?', `« ${short(text)} »${who ? ' — ' + who.name : ''}. Annulable avec la flèche ↶.`, 'Effacer', true))) return; deleteBlock(P(), id); done('Réplique effacée.'); } }, icon('trash', 14), h('span', {}, 'Effacer la réplique'))));
     modal(e.type === 'action' ? 'Action' : 'Réplique', body, [{ label: 'Fermer', value: null }]);
     dlg = [...document.querySelectorAll('dialog.modal')].pop();
+  }
+
+  // --- Mode « Sélectionner »
+  function textIdOf(rowEl) {
+    const els = P().elements; let i = els.findIndex(x => x.id === rowEl?.dataset.id);
+    if (i < 0) return null;
+    while (['character', 'paren'].includes(els[i]?.type)) i++;
+    return ['dialogue', 'action'].includes(els[i]?.type) ? els[i].id : null;
+  }
+  function paintPicked() {
+    const els = P().elements;
+    root.querySelectorAll('.row').forEach(r => { const id = textIdOf(r); r.classList.toggle('picked', !!id && selected.has(id) && (r.dataset.id === id || ['character', 'paren'].includes(els.find(x => x.id === r.dataset.id)?.type))); });
+    if (!catbar) return;
+    const n = selected.size;
+    catbar.querySelector('.cb-n').textContent = n ? `${n} sélectionnée${n > 1 ? 's' : ''}` : 'Touchez les répliques à classer';
+    catbar.querySelectorAll('.cb-act').forEach(b => b.disabled = !n);
+  }
+  function applyCat(cat) {
+    const p = P(); let n = 0, refused = 0;
+    for (const id of selected) { if (categorize(p, id, cat)) n++; else if (cat === 'reaction' && p.elements.find(x => x.id === id)?.type === 'action') refused++; }
+    selected.clear();
+    if (n) { change({ structural: true }); render(); }
+    paintPicked();
+    toast(n ? `${n} ${n > 1 ? 'passages classés' : 'passage classé'} en ${cat ? CAT_LABEL[cat].toLowerCase() : 'réplique'}${cat ? ' (italique)' : ''}.` : 'Rien à changer.');
+    if (refused) toast(`${refused} action${refused > 1 ? 's' : ''} sans personnage au-dessus : laissée${refused > 1 ? 's' : ''} telle${refused > 1 ? 's' : ''} quelle${refused > 1 ? 's' : ''}.`);
+  }
+  function onPick(ev) {
+    if (!selecting) return;
+    const r = ev.target.closest?.('.row'); if (!r) return;
+    ev.preventDefault(); ev.stopPropagation();
+    const id = textIdOf(r); if (!id) return;
+    if (selected.has(id)) selected.delete(id); else selected.add(id);
+    paintPicked();
+  }
+  root.addEventListener('click', onPick, true);
+  function selectMode(on) {
+    if (on === selecting) return;
+    selecting = on; selected.clear();
+    root.classList.toggle('selecting', on);
+    document.body.classList.toggle('selecting', on);
+    catbar?.remove(); catbar = null;
+    if (on) {
+      const a = document.activeElement; if (a?.closest?.('.script') === root) a.blur();
+      closeAc(); hideSel();
+      const b = (cat, label, cls = '') => h('button.btn.small.cb-act' + cls, { type: 'button', onclick: () => applyCat(cat) }, label);
+      catbar = h('div.catbar', { role: 'toolbar', 'aria-label': 'Classer la sélection' },
+        h('span.cb-n'),
+        h('div.cb-btns', {}, b('action', 'Action', '.cb-i'), b('reaction', 'Réaction', '.cb-i'), b(null, 'Réplique'),
+          h('button.btn.small.primary', { type: 'button', onclick: () => selectMode(false) }, 'Terminé')));
+      document.body.append(catbar);
+    }
+    paintPicked();
+    document.dispatchEvent(new CustomEvent('sv-selectmode', { detail: on }));
   }
 
   // « Couper ici » : coupe la réplique au curseur, puis propose de choisir qui dit la suite
@@ -379,11 +458,11 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     change({ structural: true }); render();
     const ne = P().elements.find(x => x.id === id);
     toast(ne?.type === 'character' ? 'Réplique coupée : choisissez qui dit la suite.' : 'Action coupée en deux.');
-    setTimeout(() => { const f = root.querySelector(`[data-id="${id}"] textarea`); if (f) { f.focus(); if (ne?.type === 'character') showAc(ne, f, true); f.scrollIntoView({ block: 'center', behavior: 'smooth' }); } }, 60);
+    setTimeout(() => { const f = root.querySelector(`[data-id="${id}"] textarea`); if (f) { f.focus({ preventScroll: true }); if (ne?.type === 'character') showAc(ne, f, true); reveal(f.closest('.row')); [350, 700].forEach(ms => setTimeout(() => reveal(f.closest('.row')), ms)); } }, 60);
   }
 
   return {
-    el: root, render, focus, splitHere,
+    el: root, render, focus, splitHere, selectMode, get selecting() { return selecting; },
     openSheet() { const t = document.activeElement; const id = t?.closest?.('.script') === root ? t.closest('.row')?.dataset.id : focusedId; const e = P().elements.find(x => x.id === id); if (!e) return toast('Touchez d\'abord une réplique.'); if (e.type === 'character') { const nx = P().elements[P().elements.indexOf(e) + 1]; if (nx) return openSheet(nx.type === 'paren' ? P().elements[P().elements.indexOf(e) + 2]?.id : nx.id); } if (!['dialogue', 'action'].includes(e.type)) return toast('Touchez une réplique ou une action.'); openSheet(e.id); }, setType: (t) => focusedId ? setType(focusedId, t) : newAfter(null, t), insertParen, addScene, newAfter,
     get focusedId() { return focusedId; },
     commitActive() { const t = document.activeElement; if (t?.closest?.('.script') === root) { const e = P().elements.find(x => x.id === focusedId); if (e) commitField(e, t); } },

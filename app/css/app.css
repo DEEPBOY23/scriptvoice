@@ -623,3 +623,27 @@ body.lines-color .row.spk.cg .fld { background: linear-gradient(90deg, color-mix
 .sh-give { display: grid; gap: 6px; }
 .sh-end { justify-content: space-between; }
 .sh-ta { font: 14px/1.5 var(--mono); }
+
+/* --- Action / réaction : en italique ; mode « Sélectionner » --- */
+.row.cat-action .fld, .row.cat-reaction .fld, .ar.cat-action, .ar.cat-reaction { font-style: italic; }
+.row.cat-reaction .fld { opacity: .92; }
+.selbtn.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.script.selecting textarea { pointer-events: none; caret-color: transparent; }
+.script.selecting .rep-btn, .script.selecting .flagbtn { display: none; }
+.script.selecting .row { cursor: pointer; border-radius: 8px; transition: background .12s; }
+.script.selecting .row.t-dialogue, .script.selecting .row.t-action { box-shadow: inset 0 0 0 1px var(--line); }
+.script.selecting .row.picked { background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 0 0 0 2px var(--accent); }
+.catbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 70; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: center;
+  max-width: min(720px, calc(100vw - 24px)); padding: 10px 12px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); }
+.catbar .cb-n { font-size: 14px; color: var(--ink2); }
+.catbar .cb-btns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+.catbar .cb-i { font-style: italic; }
+.sh-cat { display: flex; }
+.sh-cat button { flex: 1; }
+@media (max-width: 760px) {
+  body.selecting .tabs { display: none; }
+  .catbar { left: 8px; right: 8px; transform: none; max-width: none; bottom: calc(8px + env(safe-area-inset-bottom)); }
+  body.safari-overlap .catbar { bottom: 70px; }
+  body.selecting .pagewrap { padding-bottom: 220px; }
+  .selbtn span { display: inline; }
+}

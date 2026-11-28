@@ -26,6 +26,11 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
   const doc = new JsPDF({ unit: 'in', format: paper === 'A4' ? 'a4' : 'letter', compress: true });
   doc.addFileToVFS('CP-R.ttf', fonts.regular); doc.addFont('CP-R.ttf', 'CourierPrime', 'normal');
   doc.addFileToVFS('CP-B.ttf', fonts.bold); doc.addFont('CP-B.ttf', 'CourierPrime', 'bold');
+  // italique (actions / réactions classées) : si la police n'est pas fournie, on reste en romain
+  const hasI = !!fonts.italic, hasBI = !!fonts.boldItalic;
+  if (hasI) { doc.addFileToVFS('CP-I.ttf', fonts.italic); doc.addFont('CP-I.ttf', 'CourierPrime', 'italic'); }
+  if (hasBI) { doc.addFileToVFS('CP-BI.ttf', fonts.boldItalic); doc.addFont('CP-BI.ttf', 'CourierPrime', 'bolditalic'); }
+  const style = (bold, italic) => italic && (bold ? hasBI : hasI) ? (bold ? 'bolditalic' : 'italic') : bold ? 'bold' : 'normal';
   doc.setFont('CourierPrime', 'normal');
   doc.setFontSize(12);
   doc.setProperties({ title: p.title || 'Scénario', author: p.author || '', creator: 'SCRIPTVOICE' });
@@ -62,7 +67,7 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
         doc.setFillColor(...tintFor[speaker]);
         doc.rect(lineX(ln) - 0.05, TOP + row * LINE + 0.01, ln.text.length * CW + 0.1, LINE, 'F');
       }
-      doc.setFont('CourierPrime', ln.bold || colored ? 'bold' : 'normal');
+      doc.setFont('CourierPrime', style(ln.bold || colored, ln.italic));
       if (colored && ink2For[ln.charId]) {
         // dégradé : chaque lettre prend une couleur entre la 1re et la 2e
         const a = inkFor[ln.charId], b = ink2For[ln.charId], n = Math.max(1, ln.text.length - 1), x0 = lineX(ln);

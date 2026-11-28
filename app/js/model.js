@@ -383,3 +383,42 @@ export function moveTailDown(p, elId, pos) {
 }
 // effacer la réplique entière (avec son nom et ses indications)
 export function deleteBlock(p, elId) { const b = blockOf(p, elId); if (!b) return false; p.elements.splice(b.start, b.end + 1 - b.start); return true; }
+
+// --- Catégoriser une réplique : « action » (devient une indication de mise en scène) ou « réaction »
+// (reste sous le personnage). Les deux s'affichent en italique. null = redevient une réplique normale.
+// L'identifiant de l'élément texte est conservé (la sélection reste valable). Renvoie true si quelque chose a changé.
+export function categorize(p, elId, cat) {
+  const els = p.elements;
+  let idx = els.findIndex(e => e.id === elId);
+  if (idx < 0) return false;
+  if (els[idx].type === 'character' || els[idx].type === 'paren') { let j = idx; while (['character', 'paren'].includes(els[j]?.type)) j++; if (els[j]?.type !== 'dialogue') return false; idx = j; }
+  const e = els[idx];
+  if (!['dialogue', 'action'].includes(e.type)) return false;
+  const before = JSON.stringify(e);
+  if (cat === 'action') {
+    if (e.type === 'dialogue') {
+      const b = blockOf(p, e.id);
+      if (b.speaker) e.was = b.speaker;
+      const parens = els.slice(b.start, b.end).filter(x => x.type === 'paren').map(x => `(${x.text})`);
+      if (parens.length) e.text = [...parens, e.text].join(' ');
+      els.splice(b.start, b.end - b.start);
+      e.type = 'action';
+    }
+    e.cat = 'action';
+  } else if (cat === 'reaction' || cat == null) {
+    if (e.type === 'action' && (cat === 'reaction' || e.cat === 'action')) {
+      const i = els.indexOf(e);
+      const who = e.was || speakerAbove(p, i);
+      if (!who && cat === 'reaction') return false;           // personne à qui la donner
+      if (who) { els.splice(i, 0, el('character', '', { charId: who })); e.type = 'dialogue'; }
+      delete e.was;
+    }
+    if (cat === 'reaction') e.cat = 'reaction'; else delete e.cat;
+  }
+  return JSON.stringify(e) !== before;
+}
+// dernier personnage qui a parlé au-dessus (dans la même scène)
+function speakerAbove(p, i) {
+  for (let k = i - 1; k >= 0; k--) { const x = p.elements[k]; if (x.type === 'scene') return null; if (x.type === 'character' && x.charId) return x.charId; }
+  return null;
+}
