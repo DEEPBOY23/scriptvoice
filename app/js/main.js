@@ -266,8 +266,6 @@ function renderWrite(c) {
   const keep = (ev) => ev.preventDefault();          // garde le clavier ouvert sur mobile
   const toolbar = h('div.toolbar', { role: 'toolbar', 'aria-label': 'Type d\'élément' },
     h('div.types', {}, types.map((t, i) => h('button.tchip', { 'data-type': t, onmousedown: keep, onclick: () => editor.setType(t), title: `${t} (⌘${i + 1})` }, TYPE_SHORT[t]))),
-    h('button.tchip.cut', { onpointerdown: (ev) => { ev.preventDefault(); editor.openSheet(); }, title: 'Couper, déplacer, réécrire ou effacer la réplique' }, icon('dots', 14), 'Réplique…'),
-    h('button.tchip.cut', { onpointerdown: (ev) => { ev.preventDefault(); editor.splitHere(); }, title: 'Couper la réplique à l\'endroit du curseur' }, icon('scissors', 14), 'Couper ici'),
 
     h('div.tools', {},
       h('div.parenmenu', {}, h('button.tchip', { onmousedown: keep, onclick: (e) => e.currentTarget.parentElement.classList.toggle('open'), title: 'Indication de jeu' }, '( … )'),
@@ -341,7 +339,7 @@ function actorView() {
     if (!t) continue;
     if (e.type === 'character') cur = e.charId;
     else if (!['paren', 'dialogue'].includes(e.type)) cur = null;
-    const node = h('div.ar', { 'data-id': e.id, class: `a-${e.type}${e.cat ? ' cat-' + e.cat : ''}${cur && cur === hlChar && ['character', 'paren', 'dialogue'].includes(e.type) ? ' mine' : ''}` }, t);
+    const node = h('div.ar', { 'data-id': e.id, class: `a-${e.type}${e.cat ? ' cat-' + e.cat : ''}${cur && cur === hlChar && ['character', 'paren', 'dialogue'].includes(e.type) ? ' mine' : ''}` }, e.cat ? h('span.cattag', { class: 'ct-' + e.cat }, e.cat === 'action' ? 'ACT' : 'REACT') : null, t);
     if (e.type === 'character') { const cc = P.characters.find(c => c.id === e.charId); setCharColor(node, cc?.color, cc?.color2); }
     body.append(node);
   }
@@ -400,6 +398,7 @@ function placeToolbar() {
     // bas de la partie visible, juste au-dessus du clavier (et de la pastille d'adresse de Safari)
     document.documentElement.style.setProperty('--kbtop', (vv.offsetTop + vv.height) + 'px');
     document.body.classList.toggle('kb-open', kb > 80);
+    const tb = document.querySelector('.toolbar'); if (tb) document.documentElement.style.setProperty('--tbh', tb.offsetHeight + 'px');
   };
   vv.addEventListener('resize', upd); vv.addEventListener('scroll', upd); upd();
 }

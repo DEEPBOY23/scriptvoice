@@ -89,3 +89,24 @@ test('categorize : action / réaction / réplique, en italique', async () => {
   assert.equal(p.elements[2].charId, D);
   assert.equal(p.elements[3].cat, undefined);
 });
+
+test('sigles ACT / REACT sur la 1re ligne des passages classés', async () => {
+  const m = await import('../app/js/model.js');
+  const { paginate } = await import('../app/js/paginate.js');
+  const p = m.newProject({ characters: ['A'] }); const [A] = p.characters.map(c => c.id);
+  p.elements = [m.el('action', 'Il entre.'), m.el('character', '', { charId: A }), m.el('dialogue', 'Il soupire longuement, très longuement, encore et encore, sans jamais s\'arrêter de soupirer.')];
+  m.categorize(p, p.elements[0].id, 'action'); m.categorize(p, p.elements[2].id, 'reaction');
+  const lines = paginate(p, {}).pages.flatMap(pg => pg.lines).filter(l => l.tag);
+  assert.deepEqual(lines.map(l => l.tag), ['action', 'reaction']);
+});
+
+test('pieceAs : un morceau sélectionné devient action (hors dialogue) ou réaction', async () => {
+  const m = await import('../app/js/model.js');
+  const mk = () => { const p = m.newProject({ characters: ['A'] }); const [A] = p.characters.map(c => c.id); p.elements = [m.el('character', '', { charId: A }), m.el('dialogue', 'Bonjour. Il sourit. Ça va ?')]; return { p, A }; };
+  let { p, A } = mk();
+  m.pieceAs(p, p.elements[1].id, 9, 19, 'action');
+  assert.deepEqual(p.elements.map(e => [e.type, e.text || e.charId, e.cat]), [['character', A, undefined], ['dialogue', 'Bonjour.', undefined], ['action', 'Il sourit.', 'action'], ['character', A, undefined], ['dialogue', 'Ça va ?', undefined]]);
+  ({ p, A } = mk());
+  m.pieceAs(p, p.elements[1].id, 9, 19, 'reaction');
+  assert.deepEqual(p.elements.map(e => [e.type, e.text || e.charId, e.cat]), [['character', A, undefined], ['dialogue', 'Bonjour.', undefined], ['character', A, undefined], ['dialogue', 'Il sourit.', 'reaction'], ['character', A, undefined], ['dialogue', 'Ça va ?', undefined]]);
+});

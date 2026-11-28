@@ -422,3 +422,33 @@ function speakerAbove(p, i) {
   for (let k = i - 1; k >= 0; k--) { const x = p.elements[k]; if (x.type === 'scene') return null; if (x.type === 'character' && x.charId) return x.charId; }
   return null;
 }
+
+// Un morceau sélectionné d'une réplique devient une action (sortie du dialogue) ou une réaction
+// (même personnage, en italique). Le reste de la réplique est gardé avant / après. Renvoie l'id du morceau.
+export function pieceAs(p, elId, start, end, cat) {
+  const e = p.elements.find(x => x.id === elId);
+  if (!e || !['dialogue', 'action'].includes(e.type)) return null;
+  const text = e.text || '';
+  if (!text.slice(start, end).trim()) return null;
+  // sélection au doigt souvent approximative : on la cale sur des mots entiers, ponctuation comprise
+  const S = (c) => c != null && /\S/.test(c);
+  while (start > 0 && S(text[start - 1]) && S(text[start])) start--;
+  while (end < text.length && S(text[end - 1]) && S(text[end])) end++;
+  const punct = text.slice(end).match(/^\s*[.,;:!?…»)]+/); if (punct) end += punct[0].length;
+  if (cat === 'action' && e.type === 'dialogue') {
+    const id = reassignPart(p, elId, start, end, 'action');
+    const a = p.elements.find(x => x.id === id);
+    if (a?.type === 'action' && a.text === text.slice(start, end).trim()) a.cat = 'action';
+    return id;
+  }
+  // même élément, découpé en [avant] [morceau] [après]
+  let midId = elId;
+  if (text.slice(end).trim()) splitAt(p, elId, end);
+  if (text.slice(0, start).trim()) {
+    const nid = splitAt(p, elId, start);
+    const i = p.elements.findIndex(x => x.id === nid);
+    midId = p.elements[i].type === 'character' ? p.elements[i + 1].id : nid;
+  }
+  categorize(p, midId, cat);
+  return midId;
+}

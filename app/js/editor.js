@@ -1,6 +1,6 @@
 // Éditeur de scénario par blocs : un champ par élément, mise en forme automatique.
 import { h, icon, toast, setCharColor, modal, confirmBox } from './ui.js';
-import { TYPES, TYPE_LABELS, TYPE_SHORT, el, displayText, findCharacterByName, addCharacter, norm, formatSceneHeading, reassignPart, mergeWithPrevious, splitAt, categorize, blockOf, neighbours, moveHeadUp, moveTailDown, deleteBlock } from './model.js';
+import { TYPES, TYPE_LABELS, TYPE_SHORT, el, displayText, findCharacterByName, addCharacter, norm, formatSceneHeading, reassignPart, mergeWithPrevious, splitAt, categorize, pieceAs, blockOf, neighbours, moveHeadUp, moveTailDown, deleteBlock } from './model.js';
 
 const NEXT = { scene: 'action', action: 'action', character: 'dialogue', paren: 'dialogue', dialogue: 'character', transition: 'scene' };
 const CYCLE = ['action', 'character', 'paren', 'dialogue', 'transition', 'scene'];
@@ -29,18 +29,104 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
   function reveal(row) {
     if (!row) return;
     const vv = window.visualViewport, r = row.getBoundingClientRect();
-    const tb = document.body.classList.contains('kb-open') && document.querySelector('.toolbar');
-    const top = (vv ? vv.offsetTop : 0) + 70;
-    const bottom = tb ? tb.getBoundingClientRect().top - 40 : (vv ? vv.offsetTop + vv.height : window.innerHeight) - 90;
+    // iPhone : avec le clavier ouvert, les positions sont mesurées dans la partie visible, comme les barres flottantes
+    // bas utile = au-dessus des barres flottantes (barre d'outils du clavier, barre de la réplique)
+    const bars = [...document.querySelectorAll('body.kb-open .toolbar, .row.focus .rowbar')].map(b => b.getBoundingClientRect()).filter(x => x.height);
+    const top = 60;
+    const bottom = bars.length ? Math.min(...bars.map(x => x.top)) - 16 : (vv ? vv.height : window.innerHeight) - 90;
     if (r.bottom > bottom) window.scrollBy(0, Math.min(r.bottom - bottom, r.top - top));
     else if (r.top < top) window.scrollBy(0, r.top - top);
+  }
+
+  // Barre sous la réplique touchée : « Couper ici » bien visible, « C'est un nom » si la ligne n'est qu'un prénom, « Plus… »
+  function nameIn(e, t) {
+    const v = (t.value || '').trim().replace(/\s*:$/, '');
+    if (!v || v.length > 25) return null;
+    const c = findCharacterByName(P(), v);
+    if (c) return { name: c.name, c };
+    return null;   // seulement les personnages connus (dans un script en majuscules, « NON » ressemblerait à un nom)
+  }
+  function rowBar(e, t) {
+    const press = (fn) => (ev) => { ev.preventDefault(); fn(); };
+    return h('div.rowbar', {},
+      h('button.rb-btn.rb-clip', { type: 'button', hidden: true, onpointerdown: press(() => cutSel(e, t)) }, icon('scissors', 15), h('span', {}, 'Couper')),
+      h('button.rb-btn.rb-sel.rb-i', { type: 'button', hidden: true, onpointerdown: press(() => pieceTo(e, t, 'action')) }, h('span', {}, '→ Action')),
+      h('button.rb-btn.rb-sel.rb-i', { type: 'button', hidden: true, onpointerdown: press(() => pieceTo(e, t, 'reaction')) }, h('span', {}, '→ Réaction')),
+      h('button.rb-btn.rb-paste', { type: 'button', hidden: true, onpointerdown: press(() => pasteClip(e, t)) }, icon('file', 15), h('span.rb-paste-l')),
+      h('button.rb-btn.rb-cut', { type: 'button', onpointerdown: press(() => cutAt(e, t)) }, h('span.rb-split', { 'aria-hidden': 'true' }, '⇅'), h('span', {}, 'Séparer ici')),
+      h('button.rb-btn.rb-name', { type: 'button', hidden: true, onpointerdown: press(() => makeSpeaker(e, t)) }, icon('users', 15), h('span.rb-name-l')),
+      h('button.rb-btn', { type: 'button', onpointerdown: press(() => openSheet(e.id)) }, icon('dots', 15), h('span', {}, 'Plus…')),
+      h('span.rb-hint.small.muted'));
+  }
+  function updateBar(e, t) {
+    const bar = t.closest('.row')?.querySelector('.rowbar'); if (!bar) return;
+    const n = nameIn(e, t), nb = bar.querySelector('.rb-name');
+    nb.hidden = !n;
+    if (n) bar.querySelector('.rb-name-l').textContent = `${n.name.toUpperCase()} parle ici`;
+    const hasSel = t.selectionEnd - t.selectionStart > 0 && !!t.value.slice(t.selectionStart, t.selectionEnd).trim();
+    bar.querySelector('.rb-clip').hidden = !hasSel;
+    bar.querySelectorAll('.rb-sel').forEach(b => b.hidden = !hasSel);
+    bar.querySelector('.rb-paste').hidden = !clip || hasSel;
+    if (clip) bar.querySelector('.rb-paste-l').textContent = `Coller « ${clip.length > 18 ? clip.slice(0, 17) + '…' : clip} »`;
+    bar.querySelector('.rb-cut').hidden = hasSel;
+    bar.querySelector('.rb-hint').textContent = hasSel || n ? '' : clip ? 'Placez le curseur où coller' : 'Sélectionnez un passage pour le couper';
+  }
+  // Couper / Coller un passage d'une réplique à l'autre (presse-papier de l'appli + celui du téléphone)
+  let clip = '';
+  function cutSel(e, t) {
+    const a = t.selectionStart, b = t.selectionEnd, piece = t.value.slice(a, b).trim();
+    if (!piece) return;
+    t.value = (t.value.slice(0, a).replace(/\s+$/, '') + ' ' + t.value.slice(b).replace(/^\s+/, '')).trim();
+    commitField(e, t); autosize(t);
+    try { t.setSelectionRange(a, a); } catch { /* */ }
+    clip = piece; navigator.clipboard?.writeText(piece).catch(() => {});
+    if (!e.text) change({ structural: true });
+    hideSel(); updateBar(e, t);
+    toast('Passage coupé. Touchez une réplique, placez le curseur, puis « Coller ».');
+  }
+  function pieceTo(e, t, cat) {
+    const a = t.selectionStart, b = t.selectionEnd;
+    commitField(e, t);
+    const id = pieceAs(P(), e.id, a, b, cat);
+    if (!id) return toast('Sélectionnez d\'abord un morceau de la réplique.');
+    hideSel(); change({ structural: true }); render();
+    toast(cat === 'action' ? 'Morceau sorti du dialogue : c\'est une action (ACT).' : 'Morceau classé en réaction (REACT).');
+    const r = root.querySelector(`[data-id="${id}"]`); if (r) reveal(r);
+  }
+  function pasteClip(e, t) {
+    if (!clip) return;
+    const a = t.selectionStart, before = t.value.slice(0, a), after = t.value.slice(a);
+    t.value = (before + (before && !/\s$/.test(before) ? ' ' : '') + clip + (after && !/^\s/.test(after) ? ' ' : '') + after).trim();
+    const at = Math.min(t.value.length, before.length + clip.length + 1);
+    commitField(e, t); autosize(t);
+    try { t.setSelectionRange(at, at); } catch { /* */ }
+    clip = ''; updateBar(e, t);
+    toast('Passage collé.');
+  }
+  // couper au curseur ; curseur au début ou à la fin : on ouvre la fenêtre où l'on touche le mot
+  function cutAt(e, t) {
+    commitField(e, t);
+    const pos = t.selectionStart, len = (t.value || '').trimEnd().length;
+    if (pos <= 0 || pos >= len) { toast('Touchez le mot où couper.'); return openSheet(e.id); }
+    splitHere();
+  }
+  // la ligne n'est qu'un nom (« MARIUS ») : elle devient le nom du personnage qui dit la suite
+  function makeSpeaker(e, t) {
+    const n = nameIn(e, t); if (!n) return;
+    const p = P();
+    const c = n.c || addCharacter(p, n.name.charAt(0) + n.name.slice(1).toLowerCase(), { provisional: p.nameKind === 'provisoire' });
+    e.type = 'character'; e.charId = c.id; e.text = ''; e.ext = ''; delete e.cat; delete e.was;
+    change({ structural: true }); render();
+    const nx = p.elements[p.elements.indexOf(e) + 1];
+    toast(nx && ['dialogue', 'paren'].includes(nx.type) ? `La suite est maintenant dite par ${c.name}.` : `${c.name} : écrivez sa réplique.`);
+    if (nx && ['dialogue', 'paren'].includes(nx.type)) focus(nx.id, 0); else newAfter(e.id, 'dialogue');
   }
 
   function row(e) {
     const flags = (e.flags || []).filter(f => !f.resolved);
     const ta = h('textarea.fld', { rows: 1, spellcheck: e.type === 'action' || e.type === 'dialogue', lang: 'fr', placeholder: PLACEHOLDER[e.type], 'aria-label': TYPE_LABELS[e.type], autocapitalize: e.type === 'character' || e.type === 'scene' || e.type === 'transition' ? 'characters' : 'sentences' });
     ta.value = fieldValue(e);
-    ta.addEventListener('focus', () => { focusedId = e.id; root.querySelectorAll('.row.focus').forEach(r => r.classList.remove('focus')); r.classList.add('focus'); onFocusType?.(e.type); if (e.type === 'character' && e.charId) showAc(e, ta, true); });
+    ta.addEventListener('focus', () => { focusedId = e.id; const y0 = r.getBoundingClientRect().top; root.querySelectorAll('.row.focus').forEach(x => x.classList.remove('focus')); r.classList.add('focus'); const dy = r.getBoundingClientRect().top - y0; if (Math.abs(dy) > 1) window.scrollBy(0, dy); updateBar(e, ta); onFocusType?.(e.type); if (e.type === 'character' && e.charId) showAc(e, ta, true); });
     ta.addEventListener('blur', () => { setTimeout(() => { if (document.activeElement !== ta) { commitField(e, ta); if (ac?.e === e) closeAc(); } }, 120); });
     ta.addEventListener('input', () => onInput(e, ta));
     ta.addEventListener('keydown', (ev) => onKey(ev, e, ta));
@@ -53,8 +139,9 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     });
     const r = h('div.row', { class: `t-${e.type}${e.cat ? ' cat-' + e.cat : ''}${selected.has(e.id) ? ' picked' : ''}${e.pending ? ' pending' : ''}${flags.length ? ' flagged' : ''}`, 'data-id': e.id },
       h('span.tlabel', { 'aria-hidden': 'true' }, TYPE_SHORT[e.type]),
+      e.cat ? h('span.cattag', { class: 'ct-' + e.cat, title: e.cat === 'action' ? 'Action' : 'Réaction' }, e.cat === 'action' ? 'ACT' : 'REACT') : null,
       ta,
-      e.type === 'dialogue' || e.type === 'action' ? h('button.rep-btn', { type: 'button', title: 'Couper, déplacer, réécrire ou effacer cette réplique', onpointerdown: (ev) => { ev.preventDefault(); openSheet(e.id); } }, icon('dots', 14), h('span', {}, e.type === 'action' ? 'Action' : 'Réplique')) : null,
+      e.type === 'dialogue' || e.type === 'action' ? rowBar(e, ta) : null,
       flags.length ? h('button.flagbtn', { title: flags.map(f => f.msg).join('\n'), 'aria-label': 'Passage à vérifier', onclick: () => onFlag?.(e.id) }, icon('flag', 14)) : null,
       e.pending ? h('span.pendacts', {},
         h('button.mini.ok', { title: 'Accepter la suggestion', 'aria-label': 'Accepter', onclick: () => { e.pending = false; (e.flags || []).forEach(f => f.resolved = true); change({ structural: true }); render(); } }, icon('check', 14)),
@@ -124,6 +211,7 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
 
   function onInput(e, t) {
     autosize(t);
+    updateBar(e, t);
     if (e.type === 'character') return showAc(e, t);
     if (e.type === 'action' && /^(INT|EXT|INT\.\/EXT|I\/E)\.\s/i.test(t.value)) { setType(e.id, 'scene'); return; }
     if (e.type === 'dialogue' && t.value === '(') { e.text = ''; setType(e.id, 'paren'); return; }
@@ -321,6 +409,7 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
   // Safari (iPhone) ne signale pas toujours une sélection dans un champ : on la vérifie de plusieurs façons
   function checkSel() {
     const t = document.activeElement;
+    if (t?.tagName === 'TEXTAREA' && t.closest('.script') === root) { const ce = P().elements.find(x => x.id === t.closest('.row')?.dataset.id); if (ce) updateBar(ce, t); }
     if (!t || t.tagName !== 'TEXTAREA' || t.closest('.script') !== root) { if (selInfo) setTimeout(() => { const a = document.activeElement; if (!a || a.closest?.('.script') !== root) hideSel(); }, 250); return; }
     const e = P().elements.find(x => x.id === t.closest('.row')?.dataset.id);
     const s0 = t.selectionStart, s1 = t.selectionEnd;

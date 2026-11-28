@@ -61,16 +61,17 @@ function buildUnits(p, elements, opts) {
     }
     if ((e.type === 'dialogue' || e.type === 'paren') && speech) {
       const g = GEO[e.type];
-      for (const l of wrap(t, g.w)) speech.lines.push({ type: e.type, text: l, italic: !!e.cat });
+      wrap(t, g.w).forEach((l, k) => speech.lines.push({ type: e.type, text: l, italic: !!e.cat, tag: k === 0 ? e.cat : undefined }));
       continue;
     }
     speech = null;
     if (e.type === 'dialogue' || e.type === 'paren') {     // orphelin : traité comme action
-      units.push({ kind: 'action', lines: wrap(t, 60).map(text => ({ type: 'action', text, italic: !!e.cat })), before: 1 });
+      units.push({ kind: 'action', lines: wrap(t, 60).map((text, k) => ({ type: 'action', text, italic: !!e.cat, tag: k === 0 ? e.cat : undefined })), before: 1 });
       continue;
     }
     const type = ['scene', 'action', 'transition'].includes(e.type) ? e.type : 'action';
-    const u = { kind: type, lines: wrap(t, GEO[type].w).map(text => ({ type, text, bold: type === 'scene' && opts.boldHeadings, italic: !!e.cat })), before: SPACE_BEFORE[type] };
+    const u = { kind: type, lines: wrap(t, GEO[type].w).map(text => ({ type, text, bold: type === 'scene' && opts.boldHeadings, italic: !!e.cat, tag: undefined })), before: SPACE_BEFORE[type] };
+    if (e.cat && u.lines[0]) u.lines[0].tag = e.cat;
     if (type === 'scene') { sceneNo++; u.sceneNo = sceneNo; u.lines[0].sceneNo = opts.sceneNumbers ? sceneNo : null; }
     units.push(u);
   }

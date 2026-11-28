@@ -77,6 +77,11 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
         doc.text(ln.text, lineX(ln), at(row));
       }
       if (colored) doc.setTextColor(0, 0, 0);
+      if (ln.tag) {     // sigle « ACT » / « REACT » juste à gauche du texte
+        doc.setFont('CourierPrime', 'bold'); doc.setFontSize(7); doc.setTextColor(110, 110, 110);
+        doc.text(ln.tag === 'action' ? 'ACT' : 'REACT', lineX(ln) - 0.12, at(row) - 0.02, { align: 'right' });
+        doc.setFontSize(12); doc.setTextColor(0, 0, 0);
+      }
       if (ln.sceneNo) {
         doc.setFont('CourierPrime', 'normal');
         doc.text(String(ln.sceneNo), 1.5 - 0.6, at(row), { align: 'right' });
