@@ -321,3 +321,65 @@ export function mergeWithPrevious(p, elId) {
   els.splice(start, idx + 1 - start);
   return prev.id;
 }
+
+// Couper une réplique (ou une action) à la position du curseur : la suite devient une nouvelle réplique
+// du même personnage (qu'on peut ensuite donner à quelqu'un d'autre). Renvoie l'id du nouvel élément « personnage ».
+export function splitAt(p, elId, pos) {
+  const els = p.elements;
+  const idx = els.findIndex(e => e.id === elId);
+  const e = els[idx];
+  if (!e || !['dialogue', 'action'].includes(e.type)) return null;
+  const before = (e.text || '').slice(0, pos).trim(), after = (e.text || '').slice(pos).trim();
+  if (!before || !after) return null;
+  e.text = before;
+  if (e.type === 'action') { const a = el('action', after); els.splice(idx + 1, 0, a); return a.id; }
+  let ci = idx - 1;
+  while (els[ci]?.type === 'paren') ci--;
+  const c = el('character', '', { charId: els[ci]?.type === 'character' ? els[ci].charId : null });
+  els.splice(idx + 1, 0, c, el('dialogue', after));
+  return c.id;
+}
+
+// --- Manipuler une réplique entière (fenêtre « Réplique » de l'onglet Écrire)
+// bloc d'une réplique : [personnage, indications…, réplique] ; pour une action : l'action seule
+export function blockOf(p, elId) {
+  const els = p.elements, idx = els.findIndex(e => e.id === elId);
+  if (idx < 0) return null;
+  let start = idx;
+  if (els[idx].type === 'dialogue') { while (els[start - 1]?.type === 'paren') start--; if (els[start - 1]?.type === 'character') start--; }
+  return { start, end: idx, el: els[idx], speaker: els[start].type === 'character' ? els[start].charId : null };
+}
+// texte voisin (réplique ou action) au-dessus / en dessous d'un bloc
+function textAbove(p, b) { const x = p.elements[b.start - 1]; return x && ['dialogue', 'action'].includes(x.type) ? x : null; }
+function textBelow(p, b) {
+  const els = p.elements; let k = b.end + 1;
+  if (els[k]?.type === 'character') { k++; while (els[k]?.type === 'paren') k++; }
+  return els[k] && ['dialogue', 'action'].includes(els[k].type) ? els[k] : null;
+}
+export function neighbours(p, elId) {
+  const b = blockOf(p, elId); if (!b) return {};
+  const who = (x) => { if (!x) return null; if (x.type === 'action') return 'action'; return blockOf(p, x.id)?.speaker || null; };
+  const up = textAbove(p, b), down = textBelow(p, b);
+  return { up, down, upWho: who(up), downWho: who(down) };
+}
+function dropIfEmpty(p, b) { if (!(b.el.text || '').trim()) p.elements.splice(b.start, b.end + 1 - b.start); }
+// le début (jusqu'à pos) part à la fin de la réplique d'au-dessus
+export function moveHeadUp(p, elId, pos) {
+  const b = blockOf(p, elId); if (!b) return false;
+  const up = textAbove(p, b); const head = (b.el.text || '').slice(0, pos).trim();
+  if (!up || !head) return false;
+  up.text = [up.text, head].filter(Boolean).join(up.type === 'action' && b.el.type === 'action' ? '\n' : ' ');
+  b.el.text = (b.el.text || '').slice(pos).trim();
+  dropIfEmpty(p, b); return true;
+}
+// la fin (à partir de pos) part au début de la réplique d'en dessous
+export function moveTailDown(p, elId, pos) {
+  const b = blockOf(p, elId); if (!b) return false;
+  const down = textBelow(p, b); const tail = (b.el.text || '').slice(pos).trim();
+  if (!down || !tail) return false;
+  down.text = [tail, down.text].filter(Boolean).join(down.type === 'action' && b.el.type === 'action' ? '\n' : ' ');
+  b.el.text = (b.el.text || '').slice(0, pos).trim();
+  dropIfEmpty(p, b); return true;
+}
+// effacer la réplique entière (avec son nom et ses indications)
+export function deleteBlock(p, elId) { const b = blockOf(p, elId); if (!b) return false; p.elements.splice(b.start, b.end + 1 - b.start); return true; }

@@ -1,6 +1,6 @@
 // Éditeur de scénario par blocs : un champ par élément, mise en forme automatique.
-import { h, icon, toast, setCharColor } from './ui.js';
-import { TYPES, TYPE_LABELS, TYPE_SHORT, el, displayText, findCharacterByName, addCharacter, norm, formatSceneHeading, reassignPart, mergeWithPrevious } from './model.js';
+import { h, icon, toast, setCharColor, modal, confirmBox } from './ui.js';
+import { TYPES, TYPE_LABELS, TYPE_SHORT, el, displayText, findCharacterByName, addCharacter, norm, formatSceneHeading, reassignPart, mergeWithPrevious, splitAt, blockOf, neighbours, moveHeadUp, moveTailDown, deleteBlock } from './model.js';
 
 const NEXT = { scene: 'action', action: 'action', character: 'dialogue', paren: 'dialogue', dialogue: 'character', transition: 'scene' };
 const CYCLE = ['action', 'character', 'paren', 'dialogue', 'transition', 'scene'];
@@ -39,6 +39,7 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     const r = h('div.row', { class: `t-${e.type}${e.pending ? ' pending' : ''}${flags.length ? ' flagged' : ''}`, 'data-id': e.id },
       h('span.tlabel', { 'aria-hidden': 'true' }, TYPE_SHORT[e.type]),
       ta,
+      e.type === 'dialogue' || e.type === 'action' ? h('button.rep-btn', { type: 'button', title: 'Couper, déplacer, réécrire ou effacer cette réplique', onpointerdown: (ev) => { ev.preventDefault(); openSheet(e.id); } }, icon('dots', 14), h('span', {}, e.type === 'action' ? 'Action' : 'Réplique')) : null,
       flags.length ? h('button.flagbtn', { title: flags.map(f => f.msg).join('\n'), 'aria-label': 'Passage à vérifier', onclick: () => onFlag?.(e.id) }, icon('flag', 14)) : null,
       e.pending ? h('span.pendacts', {},
         h('button.mini.ok', { title: 'Accepter la suggestion', 'aria-label': 'Accepter', onclick: () => { e.pending = false; (e.flags || []).forEach(f => f.resolved = true); change({ structural: true }); render(); } }, icon('check', 14)),
@@ -89,6 +90,8 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
       if (e.charId !== c.id || (e.ext || '') !== ext) { e.charId = c.id; e.ext = ext; e.text = ''; (e.flags || []).forEach(f => { if (f.kind === 'speaker' || f.kind === 'voice') f.resolved = true; }); change({ structural: true }); }
       t.value = displayText(p, e);
       setCharColor(t.closest('.row'), c.color, c.color2);
+      // la couleur des répliques qui suivent change aussi
+      for (let k = p.elements.indexOf(e) + 1; ['dialogue', 'paren'].includes(p.elements[k]?.type); k++) { const r = root.querySelector(`[data-id="${p.elements[k].id}"]`); if (r) { setCharColor(r, c.color, c.color2); r.classList.add('spk'); } }
       return;
     }
     let val = v;
@@ -116,9 +119,11 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     const cur = list.findIndex(c => c.id === e.charId);
     const tap = (fn) => ({ onmousedown: (ev) => { ev.preventDefault(); fn(); }, ontouchstart: (ev) => { ev.preventDefault(); fn(); } });
     ac = { e, t, list, sel: Math.max(0, cur), box: h('div.ac', { role: 'listbox', class: all ? 'ac-who' : '' }, all ? h('div.ac-head', {}, 'Qui parle ? Touchez pour changer') : null,
-      all && canMerge(e.id) ? h('button.ac-merge', { type: 'button', ...tap(() => { closeAc(); doMerge(e.id); }) }, '⤒ Recoller à la réplique d\'avant') : null,
       list.map((c, i) => h('button.ac-item', { role: 'option', class: (i === Math.max(0, cur) ? 'sel ' : '') + (c.id === e.charId ? 'cur' : ''), onmousedown: (ev) => { ev.preventDefault(); pickAc(i); }, ontouchstart: (ev) => { ev.preventDefault(); pickAc(i); } }, h('i.dot', { style: { background: c.color2 ? `linear-gradient(135deg, ${c.color}, ${c.color2})` : c.color } }), c.name))) };
-    t.closest('.row').append(ac.box);
+    if (all && canMerge(e.id)) ac.box.append(h('button.ac-merge', { type: 'button', ...tap(() => { closeAc(); doMerge(e.id); }) }, '⤒ Recoller à la réplique d\'avant'));
+    // téléphone : en haut de la partie visible (le clavier cache le bas de l'écran)
+    if (all && matchMedia('(max-width: 760px)').matches) { ac.box.classList.add('ac-top'); placeBar(); document.body.append(ac.box); }
+    else t.closest('.row').append(ac.box);
   }
   function pickAc(i) {
     if (!ac) return;
@@ -262,8 +267,8 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
   document.querySelectorAll('.selbar').forEach(b => b.remove());   // barre d'un projet ouvert avant
   document.body.append(selbar);
   const vv = window.visualViewport;
-  const placeBar = () => selbar.style.setProperty('--vvtop', (vv?.offsetTop || 0) + 'px');
-  vv?.addEventListener('scroll', placeBar); vv?.addEventListener('resize', placeBar);
+  const placeBar = () => document.documentElement.style.setProperty('--vvtop', (vv?.offsetTop || 0) + 'px');
+  if (!window.__svVV) { window.__svVV = true; vv?.addEventListener('scroll', placeBar); vv?.addEventListener('resize', placeBar); }
   function drawSelbar() {
     const p = P();
     const tap = (fn) => ({ type: 'button', onpointerdown: (ev) => { ev.preventDefault(); fn(); }, onclick: (ev) => ev.preventDefault() });
@@ -291,18 +296,95 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     toast(target === 'action' ? 'Passage mis en action.' : `Passage donné à ${c?.name}.`);
     setTimeout(() => root.querySelector(`[data-id="${id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 80);
   }
-  document.addEventListener('selectionchange', () => {
+  // Safari (iPhone) ne signale pas toujours une sélection dans un champ : on la vérifie de plusieurs façons
+  function checkSel() {
     const t = document.activeElement;
-    if (!t || t.tagName !== 'TEXTAREA' || t.closest('.script') !== root) { if (selInfo && !selbar.matches(':hover')) setTimeout(() => { if (document.activeElement?.closest?.('.script') !== root) hideSel(); }, 200); return; }
+    if (!t || t.tagName !== 'TEXTAREA' || t.closest('.script') !== root) { if (selInfo) setTimeout(() => { const a = document.activeElement; if (!a || a.closest?.('.script') !== root) hideSel(); }, 250); return; }
     const e = P().elements.find(x => x.id === t.closest('.row')?.dataset.id);
-    if (!e || !['dialogue', 'action'].includes(e.type) || t.selectionEnd - t.selectionStart < 1 || !t.value.slice(t.selectionStart, t.selectionEnd).trim()) { if (selInfo) hideSel(); return; }
+    const s0 = t.selectionStart, s1 = t.selectionEnd;
+    if (!e || !['dialogue', 'action'].includes(e.type) || s1 - s0 < 1 || !t.value.slice(s0, s1).trim()) { if (selInfo) hideSel(); return; }
+    if (selInfo && selInfo.e === e && selInfo.start === s0 && selInfo.end === s1 && !selbar.hidden) return;
     const changed = !selInfo || selInfo.e !== e;
-    selInfo = { e, t, start: t.selectionStart, end: t.selectionEnd };
+    selInfo = { e, t, start: s0, end: s1 };
     if (changed || selbar.hidden) { drawSelbar(); placeBar(); selbar.hidden = false; }
-  });
+  }
+  const soon = () => setTimeout(checkSel, 60);
+  document.addEventListener('selectionchange', checkSel);
+  root.addEventListener('select', checkSel, true);
+  for (const ev of ['touchend', 'mouseup', 'keyup']) root.addEventListener(ev, soon, true);
+  let selPoll = null;
+  root.addEventListener('focusin', () => { clearInterval(selPoll); selPoll = setInterval(() => { if (!root.isConnected || !root.contains(document.activeElement)) { clearInterval(selPoll); selPoll = null; } checkSel(); }, 350); });
+
+  // Fenêtre « Réplique » : toucher un mot pour couper, envoyer un morceau à la réplique d'au-dessus / d'en dessous
+  // ou à un autre personnage, réécrire le texte, recoller, effacer.
+  function openSheet(id) {
+    const a = document.activeElement;
+    if (a?.closest?.('.script') === root) { const cur = P().elements.find(x => x.id === a.closest('.row')?.dataset.id); if (cur) commitField(cur, a); a.blur(); }
+    closeAc(); hideSel();
+    const p = P(), b = blockOf(p, id);
+    if (!b) return;
+    const e = b.el, text = e.text || '';
+    const nb = neighbours(p, id);
+    const nameOf = (w) => w === 'action' ? 'l\'action' : (p.characters.find(c => c.id === w)?.name || 'sans nom');
+    const charOf = (w) => p.characters.find(c => c.id === w);
+    const words = [...text.matchAll(/\S+/g)].map(m => ({ w: m[0], at: m.index }));
+    let cut = null;
+    let dlg = null;
+    const done = (msg) => { change({ structural: true }); render(); toast(msg); dlg?.querySelector('.modal-actions button')?.click(); };
+    const short = (t) => { t = t.trim(); return t.length > 42 ? t.slice(0, 40) + '…' : t; };
+    const wordsBox = h('div.sh-words');
+    const acts = h('div.sh-acts');
+    const draw = () => {
+      wordsBox.replaceChildren(...words.map((x, i) => h('button.sh-w', { type: 'button', class: (cut != null && x.at >= cut ? 'b' : cut != null ? 'a' : '') + (x.at === cut ? ' cut' : ''), onclick: () => { cut = i === 0 ? null : x.at; draw(); } }, x.w)));
+      const head = cut != null ? text.slice(0, cut) : '', tail = cut != null ? text.slice(cut) : '';
+      const btn = (label, fn, on = true, cls = '') => h('button.btn.small' + cls, { type: 'button', disabled: !on, onclick: fn }, label);
+      const give = cut != null ? h('div.sh-give', {}, h('span.small.muted', {}, 'Donner « ' + short(tail) + ' » à :'),
+        h('div.chips', {}, p.characters.map(c => { const ch = h('button.chip.pchip', { type: 'button', onclick: () => { const r = reassignPart(P(), id, cut, text.length, c.id); if (r) done(`Passage donné à ${c.name}.`); else toast('Ce passage est déjà à ' + c.name + '.'); } }, h('i.dot'), c.name); setCharColor(ch, c.color, c.color2); return ch; }),
+          h('button.chip', { type: 'button', onclick: () => { if (reassignPart(P(), id, cut, text.length, 'action')) done('Passage mis en action.'); } }, 'Action'))) : null;
+      acts.replaceChildren(...[
+        cut == null ? h('p.small.muted', {}, 'Touchez le mot où couper : le morceau avant passe en clair, le morceau après en gras.') : null,
+        cut != null ? h('div.sh-row', {},
+          btn(nb.up ? `↑ « ${short(head)} » → réplique d'au-dessus (${nameOf(nb.upWho)})` : '↑ Pas de réplique au-dessus', () => { if (moveHeadUp(P(), id, cut)) done('Début envoyé à la réplique d\'au-dessus.'); }, !!nb.up),
+          btn(nb.down ? `↓ « ${short(tail)} » → réplique d'en dessous (${nameOf(nb.downWho)})` : '↓ Pas de réplique en dessous', () => { if (moveTailDown(P(), id, cut)) done('Fin envoyée à la réplique d\'en dessous.'); }, !!nb.down),
+          btn('✂ Couper en deux répliques', () => { const nid = splitAt(P(), id, cut); if (nid) { done('Réplique coupée : choisissez qui dit la suite.'); setTimeout(() => { const f = root.querySelector(`[data-id="${nid}"] textarea`); const ne = P().elements.find(x => x.id === nid); if (f && ne?.type === 'character') { f.focus(); showAc(ne, f, true); } }, 80); } })) : null,
+        give].filter(Boolean));
+    };
+    draw();
+    const ta = h('textarea.inp.sh-ta', { rows: 4, value: text, 'aria-label': 'Texte de la réplique' });
+    const who = b.speaker ? charOf(b.speaker) : null;
+    const head = h('div.sh-head', {}, who ? (() => { const x = h('span.chip.pchip', {}, h('i.dot'), who.name); setCharColor(x, who.color, who.color2); return x; })() : h('span.chip', {}, e.type === 'action' ? 'Action' : 'Sans personnage'));
+    const body = h('div.form.sheet', {},
+      head,
+      h('div.sh-sec', {}, h('b', {}, 'Couper et déplacer'), wordsBox, acts),
+      h('details.sh-sec', {}, h('summary', {}, h('b', {}, 'Réécrire la réplique')), ta,
+        h('div.sh-row', {}, h('button.btn.small.primary', { type: 'button', onclick: () => { const v = ta.value.trim(); if (!v) return toast('Texte vide : utilisez « Effacer la réplique ».'); e.text = v; done('Réplique réécrite.'); } }, 'Enregistrer le texte'))),
+      h('div.sh-row.sh-end', {},
+        canMerge(id) ? h('button.btn.small', { type: 'button', onclick: () => { if (mergeWithPrevious(P(), id)) done('Répliques recollées.'); } }, '⤒ Recoller à la réplique d\'avant') : null,
+        h('button.btn.small.ghost-danger', { type: 'button', onclick: async () => { if (!(await confirmBox('Effacer cette réplique ?', `« ${short(text)} »${who ? ' — ' + who.name : ''}. Annulable avec la flèche ↶.`, 'Effacer', true))) return; deleteBlock(P(), id); done('Réplique effacée.'); } }, icon('trash', 14), h('span', {}, 'Effacer la réplique'))));
+    modal(e.type === 'action' ? 'Action' : 'Réplique', body, [{ label: 'Fermer', value: null }]);
+    dlg = [...document.querySelectorAll('dialog.modal')].pop();
+  }
+
+  // « Couper ici » : coupe la réplique au curseur, puis propose de choisir qui dit la suite
+  function splitHere() {
+    const t = document.activeElement;
+    if (!t || t.closest?.('.script') !== root) return toast('Placez le curseur dans une réplique, à l\'endroit où couper.');
+    const e = P().elements.find(x => x.id === t.closest('.row')?.dataset.id);
+    if (!e || !['dialogue', 'action'].includes(e.type)) return toast('Placez le curseur dans une réplique ou une action.');
+    commitField(e, t);
+    const pos = t.selectionStart;
+    const id = splitAt(P(), e.id, pos);
+    if (!id) return toast('Placez le curseur au milieu du texte, là où la réplique doit être coupée.');
+    t.value = e.text;
+    change({ structural: true }); render();
+    const ne = P().elements.find(x => x.id === id);
+    toast(ne?.type === 'character' ? 'Réplique coupée : choisissez qui dit la suite.' : 'Action coupée en deux.');
+    setTimeout(() => { const f = root.querySelector(`[data-id="${id}"] textarea`); if (f) { f.focus(); if (ne?.type === 'character') showAc(ne, f, true); f.scrollIntoView({ block: 'center', behavior: 'smooth' }); } }, 60);
+  }
 
   return {
-    el: root, render, focus, setType: (t) => focusedId ? setType(focusedId, t) : newAfter(null, t), insertParen, addScene, newAfter,
+    el: root, render, focus, splitHere,
+    openSheet() { const t = document.activeElement; const id = t?.closest?.('.script') === root ? t.closest('.row')?.dataset.id : focusedId; const e = P().elements.find(x => x.id === id); if (!e) return toast('Touchez d\'abord une réplique.'); if (e.type === 'character') { const nx = P().elements[P().elements.indexOf(e) + 1]; if (nx) return openSheet(nx.type === 'paren' ? P().elements[P().elements.indexOf(e) + 2]?.id : nx.id); } if (!['dialogue', 'action'].includes(e.type)) return toast('Touchez une réplique ou une action.'); openSheet(e.id); }, setType: (t) => focusedId ? setType(focusedId, t) : newAfter(null, t), insertParen, addScene, newAfter,
     get focusedId() { return focusedId; },
     commitActive() { const t = document.activeElement; if (t?.closest?.('.script') === root) { const e = P().elements.find(x => x.id === focusedId); if (e) commitField(e, t); } },
     autosizeAll() { root.querySelectorAll('textarea').forEach(autosize); },

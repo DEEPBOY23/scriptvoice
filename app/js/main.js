@@ -264,6 +264,9 @@ function renderWrite(c) {
   const keep = (ev) => ev.preventDefault();          // garde le clavier ouvert sur mobile
   const toolbar = h('div.toolbar', { role: 'toolbar', 'aria-label': 'Type d\'élément' },
     h('div.types', {}, types.map((t, i) => h('button.tchip', { 'data-type': t, onmousedown: keep, onclick: () => editor.setType(t), title: `${t} (⌘${i + 1})` }, TYPE_SHORT[t]))),
+    h('button.tchip.cut', { onpointerdown: (ev) => { ev.preventDefault(); editor.openSheet(); }, title: 'Couper, déplacer, réécrire ou effacer la réplique' }, icon('dots', 14), 'Réplique…'),
+    h('button.tchip.cut', { onpointerdown: (ev) => { ev.preventDefault(); editor.splitHere(); }, title: 'Couper la réplique à l\'endroit du curseur' }, icon('scissors', 14), 'Couper ici'),
+
     h('div.tools', {},
       h('div.parenmenu', {}, h('button.tchip', { onmousedown: keep, onclick: (e) => e.currentTarget.parentElement.classList.toggle('open'), title: 'Indication de jeu' }, '( … )'),
         h('div.pm-list', {}, (P.settings.parens || []).map(x => h('button', { onmousedown: keep, onclick: (e) => { e.currentTarget.closest('.parenmenu').classList.remove('open'); editor.insertParen(x); } }, `(${x})`)))),
@@ -391,6 +394,8 @@ function placeToolbar() {
   const upd = () => {
     const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
     document.documentElement.style.setProperty('--kb', kb + 'px');
+    // bas de la partie visible, juste au-dessus du clavier (et de la pastille d'adresse de Safari)
+    document.documentElement.style.setProperty('--kbtop', (vv.offsetTop + vv.height) + 'px');
     document.body.classList.toggle('kb-open', kb > 80);
   };
   vv.addEventListener('resize', upd); vv.addEventListener('scroll', upd); upd();

@@ -38,3 +38,31 @@ test('recoller une réplique coupée par erreur', () => {
   assert.deepEqual(view(p), ['DYLAN', "dialogue:Bon, t'es mort ? À cause de moi ?! Mec, j'ai fini en 4 contre 1."]);
   assert.equal(mergeWithPrevious(p, p.elements[1].id), null);   // rien avant
 });
+
+test('couper une réplique au curseur : la suite revient au même personnage, à réattribuer', async () => {
+  const { splitAt } = await import('../app/js/model.js');
+  const { p, M } = setup();
+  const t = p.elements[3].text;
+  const id = splitAt(p, p.elements[3].id, t.indexOf('Mec'));
+  assert.deepEqual(view(p).slice(2), ['MARIUS', 'dialogue:À cause de moi ?!', 'MARIUS', "dialogue:Mec, j'ai fini en 4 contre 1."]);
+  assert.equal(p.elements.find(e => e.id === id).charId, M);
+  assert.equal(splitAt(p, p.elements[3].id, 0), null);   // rien avant le curseur
+});
+
+test('déplacer le début vers la réplique d\'au-dessus, la fin vers celle d\'en dessous, effacer', async () => {
+  const { moveHeadUp, moveTailDown, deleteBlock, neighbours } = await import('../app/js/model.js');
+  let { p, M, D } = setup();
+  p.elements.push(el('character', '', { charId: D }), el('dialogue', 'Bon.'));
+  const mid = p.elements[3];
+  assert.equal(neighbours(p, mid.id).upWho, D);
+  assert.equal(neighbours(p, mid.id).downWho, D);
+  moveHeadUp(p, mid.id, mid.text.indexOf('Mec'));
+  assert.equal(p.elements[1].text, "Bon, t'es mort ? À cause de moi ?!");
+  moveTailDown(p, mid.id, mid.text.indexOf('4'));
+  assert.equal(p.elements[5].text, '4 contre 1. Bon.');
+  assert.equal(mid.text, "Mec, j'ai fini en");
+  moveTailDown(p, mid.id, 0);                       // tout descend : la réplique vide disparaît
+  assert.deepEqual(view(p), ['DYLAN', "dialogue:Bon, t'es mort ? À cause de moi ?!", 'DYLAN', "dialogue:Mec, j'ai fini en 4 contre 1. Bon."]);
+  deleteBlock(p, p.elements[3].id);
+  assert.deepEqual(view(p), ['DYLAN', "dialogue:Bon, t'es mort ? À cause de moi ?!"]);
+});

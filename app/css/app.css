@@ -597,3 +597,29 @@ body.lines-color .row.spk.cg .fld { background: linear-gradient(90deg, color-mix
 .src-line { white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.55em; padding: 1px 8px; border-left: 4px solid transparent; }
 .src-line.w { border-left-color: var(--cc); background: color-mix(in srgb, var(--cc) 9%, transparent); }
 .src-line mark.nm { color: inherit; font-weight: 700; padding: 0 2px; }
+.tchip.cut { border: 1px dashed var(--line2); }
+@media (max-width: 760px) { body.kb-open .toolbar .tchip.cut { order: -1; flex: none; background: var(--surface2); } }
+.ac.ac-top { position: fixed; left: 8px; right: 8px; max-width: none; z-index: 75; }
+.ac-merge { margin: 4px 0 0; }
+.ac.ac-top { top: calc(var(--vvtop, 0px) + 8px); }
+@media (max-width: 760px) { body.kb-open .toolbar { bottom: auto; top: var(--kbtop, auto); transform: translateY(-100%); } }
+
+/* ---- 1.10 : fenêtre « Réplique » ---- */
+.rep-btn { display: none; position: absolute; right: 0; top: -30px; z-index: 5; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line2); background: var(--surface); color: var(--ink2); font: 600 12px var(--sans); cursor: pointer; box-shadow: var(--shadow); }
+.row.focus .rep-btn { display: inline-flex; }
+.sheet { gap: 12px; }
+.sh-head { display: flex; gap: 8px; align-items: center; }
+.sh-sec { display: grid; gap: 8px; border: 1px solid var(--line); border-radius: 12px; padding: 10px; }
+.sh-sec summary { cursor: pointer; }
+.sh-sec[open] summary { margin-bottom: 8px; }
+.sh-words { display: flex; flex-wrap: wrap; gap: 4px; font: 14px/1.4 var(--mono); }
+.sh-w { border: 1px solid transparent; background: var(--surface2); border-radius: 6px; padding: 5px 6px; font: inherit; color: var(--ink); cursor: pointer; }
+.sh-w.a { opacity: .55; }
+.sh-w.b { font-weight: 700; border-color: var(--line2); }
+.sh-w.cut { box-shadow: -4px 0 0 -1px var(--accent); }
+.sh-acts { display: grid; gap: 8px; }
+.sh-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.sh-row .btn { text-align: left; white-space: normal; height: auto; min-height: 36px; }
+.sh-give { display: grid; gap: 6px; }
+.sh-end { justify-content: space-between; }
+.sh-ta { font: 14px/1.5 var(--mono); }
