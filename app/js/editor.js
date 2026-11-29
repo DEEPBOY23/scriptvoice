@@ -1,6 +1,6 @@
 // Éditeur de scénario par blocs : un champ par élément, mise en forme automatique.
-import { h, icon, toast, setCharColor, modal, confirmBox } from './ui.js';
-import { TYPES, TYPE_LABELS, TYPE_SHORT, el, displayText, findCharacterByName, addCharacter, norm, formatSceneHeading, reassignPart, mergeWithPrevious, splitAt, categorize, pieceAs, toReply, blockOf, neighbours, moveHeadUp, moveTailDown, deleteBlock } from './model.js';
+import { h, icon, toast, setCharColor, modal, confirmBox, onLongPress, actionSheet } from './ui.js';
+import { TYPES, TYPE_LABELS, TYPE_SHORT, el, displayText, findCharacterByName, addCharacter, norm, formatSceneHeading, reassignPart, mergeWithPrevious, splitAt, categorize, pieceAs, toReply, blockOf, neighbours, moveHeadUp, moveTailDown, deleteBlock, duplicateBlock, duplicateScene, deleteScene, scenesOf } from './model.js';
 
 const NEXT = { scene: 'action', action: 'action', character: 'dialogue', paren: 'dialogue', dialogue: 'character', transition: 'scene' };
 const CYCLE = ['action', 'character', 'paren', 'dialogue', 'transition', 'scene'];
@@ -531,6 +531,42 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     paintPicked();
   }
   root.addEventListener('click', onPick, true);
+
+  // --- Appui long sur une ligne (pas celle qu'on est en train d'écrire) : dupliquer / supprimer
+  function quickMenu(id) {
+    const p = P(), els = p.elements;
+    let e = els.find(x => x.id === id); if (!e) return;
+    const a = document.activeElement; if (a?.closest?.('.script') === root) { const cur = els.find(x => x.id === a.closest('.row')?.dataset.id); if (cur) commitField(cur, a); a.blur(); }
+    closeAc(); hideSel();
+    const short = (t) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > 60 ? t.slice(0, 58) + '…' : t; };
+    const after = (msg, focusId) => { change({ structural: true }); render(); toast(msg); if (focusId) setTimeout(() => root.querySelector(`.row[data-id="${focusId}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60); };
+    if (e.type === 'scene') {
+      const s = scenesOf(p).find(x => x.id === e.id), n = s ? s.end - s.start : 0;
+      return actionSheet('Scène', displayText(p, e) || 'Scène sans titre', [
+        { label: 'Dupliquer la scène', icon: 'plus', run: () => { const nid = duplicateScene(P(), e.id); if (nid) after('Scène dupliquée (la copie est juste après).', nid); } },
+        { label: 'Supprimer la scène', icon: 'trash', danger: true, run: async () => {
+          if (!(await confirmBox('Supprimer cette scène ?', `${displayText(p, e) || 'Scène'} et tout son contenu (${n} élément${n > 1 ? 's' : ''}). Annulable avec la flèche ↶.`, 'Supprimer', true))) return;
+          if (deleteScene(P(), e.id)) after('Scène supprimée.');
+        } },
+      ]);
+    }
+    if (['character', 'paren'].includes(e.type)) { let j = els.indexOf(e); while (['character', 'paren'].includes(els[j]?.type)) j++; if (els[j]?.type === 'dialogue') e = els[j]; }
+    const b = blockOf(p, e.id);
+    const who = b?.speaker ? p.characters.find(c => c.id === b.speaker) : null;
+    const kind = e.type === 'dialogue' ? 'la réplique' : e.type === 'action' ? 'l\'action' : e.type === 'transition' ? 'la transition' : 'la ligne';
+    const title = e.type === 'dialogue' ? `Réplique${who ? ' de ' + who.name : ''}` : TYPE_LABELS[e.type] || 'Ligne';
+    actionSheet(title, short(displayText(p, e)), [
+      { label: 'Dupliquer ' + kind, icon: 'plus', run: () => { const nid = duplicateBlock(P(), e.id); if (nid) after('Copie ajoutée juste en dessous.', nid); } },
+      { label: 'Copier le texte', icon: 'file', run: async () => { try { await navigator.clipboard.writeText(e.text || ''); toast('Texte copié.'); } catch { toast('Copie impossible ici.', { kind: 'err' }); } } },
+      ['dialogue', 'action'].includes(e.type) ? { label: 'Plus d\'options…', icon: 'dots', run: () => openSheet(e.id) } : null,
+      { label: 'Supprimer ' + kind, icon: 'trash', danger: true, run: () => { if (deleteBlock(P(), e.id)) after(({ dialogue: 'Réplique supprimée', action: 'Action supprimée', transition: 'Transition supprimée' }[e.type] || 'Ligne supprimée') + '. Annulable avec la flèche ↶.'); } },
+    ]);
+  }
+  onLongPress(root, (ev) => {
+    const r = ev.target.closest?.('.row'); if (!r || selecting) return;
+    r.classList.add('lp-hold'); setTimeout(() => r.classList.remove('lp-hold'), 400);
+    quickMenu(r.dataset.id);
+  }, { skip: (ev) => selecting || !ev.target.closest?.('.row') || ev.target.closest('button, .rowbar, .ac, .cattag') || (ev.target === document.activeElement) });
   function selectMode(on) {
     if (on === selecting) return;
     selecting = on; selected.clear();

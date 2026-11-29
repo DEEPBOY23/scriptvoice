@@ -134,3 +134,46 @@ export function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 export const slug = s => (s || 'scenario').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'scenario';
+
+// Le doigt qui se lève après un appui long ne doit rien toucher (ni fermer le menu qui vient de s'ouvrir).
+function swallowClick() {
+  const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
+  document.addEventListener('click', stop, { capture: true, once: true });
+  setTimeout(() => document.removeEventListener('click', stop, { capture: true }), 900);
+}
+// Appui long (doigt immobile ~½ s) ou clic droit sur ordinateur. skip(e) -> true pour laisser le geste normal.
+export function onLongPress(el, fn, { ms = 480, skip = () => false } = {}) {
+  let t = 0, x0 = 0, y0 = 0, fired = false, downSkip = null, downAt = 0;
+  const cancel = () => clearTimeout(t);
+  el.addEventListener('pointerdown', (e) => {
+    downSkip = skip(e); downAt = Date.now();      // décidé avant que le doigt / le clic ne place le curseur
+    if (e.button > 0 || downSkip) return;
+    fired = false; x0 = e.clientX; y0 = e.clientY; cancel();
+    t = setTimeout(() => { fired = true; swallowClick(); navigator.vibrate?.(12); window.getSelection?.()?.removeAllRanges(); fn(e); }, ms);
+  });
+  el.addEventListener('pointermove', (e) => { if (Math.hypot(e.clientX - x0, e.clientY - y0) > 10) cancel(); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(k => el.addEventListener(k, cancel));
+  el.addEventListener('click', (e) => { if (fired) { e.preventDefault(); e.stopPropagation(); fired = false; } }, true);
+  el.addEventListener('contextmenu', (e) => {
+    if (Date.now() - downAt < 2000 ? downSkip : skip(e)) return;
+    e.preventDefault(); cancel(); if (!fired) { fired = e.pointerType !== 'mouse' && e.button === 0; fn(e); }
+  });
+}
+
+// Menu en liste (feuille d'actions). items : [{ label, icon, danger, run }]. Renvoie quand on a choisi ou fermé.
+export function actionSheet(title, sub, items) {
+  return new Promise(res => {
+    const d = h('dialog.modal.sheet-menu');
+    const close = (v) => { d.close(); d.remove(); res(v); };
+    d.addEventListener('cancel', (e) => { e.preventDefault(); close(null); });
+    const t0 = Date.now();
+    d.addEventListener('click', (e) => { if (e.target === d && Date.now() - t0 > 700) close(null); });
+    d.append(h('div.sm-in', { tabindex: -1 },
+      h('div.sm-head', {}, h('b', {}, title), sub ? h('p.small.muted', {}, sub) : null),
+      h('div.sm-list', {}, items.filter(Boolean).map(it => h('button.sm-item', { type: 'button', class: it.danger ? 'danger' : '', onclick: () => { close(it.label); it.run(); } }, it.icon ? icon(it.icon, 18) : null, h('span', {}, it.label)))),
+      h('button.btn.sm-cancel', { type: 'button', onclick: () => close(null) }, 'Annuler')));
+    document.body.append(d);
+    d.showModal();
+    d.querySelector('.sm-in').focus();
+  });
+}

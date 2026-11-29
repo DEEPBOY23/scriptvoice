@@ -732,3 +732,22 @@ body.lines-color .row.spk.cat-reaction .fld, body.lines-color .row.spk.cg.cat-re
   .ex-side { position: static; order: -1; }
   .ex-live { height: 52dvh; min-height: 300px; }
 }
+
+/* Menu de l'appui long (feuille d'actions) */
+.modal.sheet-menu { width: min(420px, calc(100vw - 16px)); margin: auto auto max(8px, env(safe-area-inset-bottom)); border-radius: 18px; }
+@media (min-width: 700px) { .modal.sheet-menu { margin: auto; } }
+.sm-in { padding: 14px; display: grid; gap: 10px; }
+.sm-head { padding: 2px 6px; }
+.sm-head p { margin: 2px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sm-list { display: grid; border-radius: 12px; overflow: hidden; background: var(--surface2); }
+.sm-item { display: flex; align-items: center; gap: 12px; padding: 14px 14px; border: 0; background: none; color: var(--ink); font: inherit; font-size: 16px; text-align: left; cursor: pointer; }
+.sm-item + .sm-item { border-top: 1px solid var(--line); }
+.sm-item:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.sm-item.danger { color: var(--danger, #d64545); }
+.sm-cancel { width: 100%; justify-content: center; }
+.row.lp-hold, .scene-card.lp-hold { outline: 2px solid color-mix(in srgb, var(--ink) 30%, transparent); outline-offset: 2px; border-radius: 8px; }
+/* Ligne qu'on n'écrit pas : l'appui long ouvre le menu (au lieu de la loupe / sélection du téléphone) */
+@media (pointer: coarse) { .script .row:not(.focus) .fld { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } }
+.modal.sheet-menu { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.sm-item:focus:not(:focus-visible), .sm-cancel:focus:not(:focus-visible) { outline: none; box-shadow: none; }
+.sm-in:focus { outline: none; }

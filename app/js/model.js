@@ -494,3 +494,27 @@ export function toReply(p, elId, start = 0, end = Infinity) {
   els.splice(i, 1, ...out);
   return { charElId: c.id, ask: !c.charId };
 }
+
+// --- Dupliquer / supprimer (menu de l'appui long) ---------------------------
+const cloneEl = (e) => ({ ...JSON.parse(JSON.stringify(e)), id: uid('e_') });
+// Réplique (nom + indications + texte) ou action : la copie est placée juste après. Renvoie l'id du texte copié.
+export function duplicateBlock(p, elId) {
+  const b = blockOf(p, elId); if (!b) return null;
+  const copy = p.elements.slice(b.start, b.end + 1).map(cloneEl);
+  p.elements.splice(b.end + 1, 0, ...copy);
+  return copy[copy.length - 1].id;
+}
+// Scène entière (en-tête + tout son contenu + notes), copiée juste après elle. Renvoie l'id du nouvel en-tête.
+export function duplicateScene(p, sceneId) {
+  const s = scenesOf(p).find(x => x.id === sceneId); if (!s) return null;
+  const copy = p.elements.slice(s.start, s.end + 1).map(cloneEl);
+  p.elements.splice(s.end + 1, 0, ...copy);
+  if (p.sceneNotes?.[sceneId]) p.sceneNotes[copy[0].id] = p.sceneNotes[sceneId];
+  return copy[0].id;
+}
+export function deleteScene(p, sceneId) {
+  const s = scenesOf(p).find(x => x.id === sceneId); if (!s) return false;
+  p.elements.splice(s.start, s.end - s.start + 1);
+  if (p.sceneNotes) delete p.sceneNotes[sceneId];
+  return true;
+}

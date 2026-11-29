@@ -1,7 +1,7 @@
 // SCRIPTVOICE — application (PWA, local-first, sans compte).
-import { h, icon, btn, toast, modal, confirmBox, fmtTime, fmtDate, download, slug, setCharColor } from './ui.js';
+import { h, icon, btn, toast, modal, confirmBox, fmtTime, fmtDate, download, slug, setCharColor, onLongPress, actionSheet } from './ui.js';
 import { store, prefs } from './store.js';
-import { newProject, addCharacter, renameCharacter, el, displayText, scenesOf, moveScene, estimateDuration, fmtDuration, uid, norm, TYPE_SHORT, defaultSettings, findCharacterByName, CHAR_COLORS, COLOR_PRESETS, GRADIENTS, insertTake, formatSceneHeading as formatSceneHeadingSafe } from './model.js';
+import { newProject, addCharacter, renameCharacter, el, displayText, scenesOf, moveScene, estimateDuration, fmtDuration, uid, norm, TYPE_SHORT, defaultSettings, findCharacterByName, CHAR_COLORS, COLOR_PRESETS, GRADIENTS, insertTake, duplicateScene, deleteScene, formatSceneHeading as formatSceneHeadingSafe } from './model.js';
 import { createEditor } from './editor.js';
 import { createReview, reviewItems } from './review.js';
 import { toFountain, fromFountain } from './fountain.js';
@@ -108,7 +108,7 @@ async function renderHome() {
     grid.replaceChildren(...items.map(card), ...(items.length ? [] : [h('div.lib-empty', {}, list.length ? 'Aucun résultat.' : h('div', {}, h('p.big', {}, 'Aucun scénario pour l\'instant.'), h('p.muted', {}, 'Créez un projet, puis écrivez ou collez votre script : les personnages sont reconnus tout seuls, chacun avec sa couleur.')))]));
   };
   q.addEventListener('input', fill);
-  const file = h('input', { type: 'file', accept: '.fountain,.txt,.svproj,.json', hidden: true, onchange: (e) => importFile(e.target.files[0]) });
+  const file = h('input', { type: 'file', accept: '.fountain,.txt,.svproj,.json,.pdf,application/pdf', hidden: true, onchange: (e) => importFile(e.target.files[0]) });
   app.className = 'app home';
   app.replaceChildren(
     h('header.topbar', {}, h('div.brand', {}, h('span.logo', { 'aria-hidden': 'true' }), 'SCRIPTVOICE'), h('div.spacer'), h('button.icon-btn', { onclick: () => syncDialog({ onReceive: importFile }), 'aria-label': 'Synchroniser', title: 'Synchroniser avec un autre appareil' }, icon('sync')), ideaBtn(), h('button.icon-btn', { onclick: openSettings, 'aria-label': 'Réglages', title: 'Réglages' }, icon('gear')), themeBtn()),
@@ -157,7 +157,9 @@ async function newProjectDialog() {
 async function importFile(f) {
   if (!f) return;
   try {
+    if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') return await importPdf(f);
     const text = await f.text();
+    if (text.startsWith('%PDF')) return await importPdf(f);
     let p;
     if (/\.(svproj|json)$/i.test(f.name) || /^\s*\{/.test(text)) {
       const d = JSON.parse(text);
@@ -176,6 +178,29 @@ async function importFile(f) {
     toast(`« ${p.title} » importé.`);
     go(`#/p/${p.id}/write`);
   } catch (e) { toast('Import impossible : ' + e.message, { kind: 'err', ms: 6000 }); }
+}
+
+// PDF de scénario -> projet (lecture de la mise en page, sur l'appareil)
+async function importPdf(f) {
+  const t = toast('Lecture du PDF…', { ms: 60000 });
+  try {
+    const { readPdf, layoutToProject, plainText } = await import('./pdfimport.js');
+    const pdf = await readPdf(await f.arrayBuffer());
+    const name = pdf.title || f.name.replace(/\.pdf$/i, '').replace(/[-_]+/g, ' ');
+    let p = layoutToProject(pdf, { title: pdf.title });
+    if (!p) {
+      const txt = plainText(pdf).trim();
+      if (!txt) throw new Error('ce PDF ne contient pas de texte (c\'est peut-être une image ou un scan).');
+      p = fromFountain(txt, { title: name });
+    }
+    if (!pdf.title && p.title === 'Scénario importé') p.title = name;
+    p.settings = { ...defaultSettings(), ...(p.settings || {}) };
+    await store.putProject(p);
+    t?.remove?.();
+    const n = p.elements.filter(e => e.type === 'scene').length;
+    toast(`« ${p.title} » importé : ${n} scène${n > 1 ? 's' : ''}, ${p.characters.length} personnage${p.characters.length > 1 ? 's' : ''}.`, { ms: 5000 });
+    go(`#/p/${p.id}/write`);
+  } catch (e) { t?.remove?.(); throw e; }
 }
 
 async function openSettings() {
@@ -722,7 +747,12 @@ function sceneCard(s, i, sc, num) {
   } else head = h('p.sc-intro', {}, 'Début du scénario (avant la première scène)');
   const notes = s.id ? h('details.sc-notes', { open: !!P.sceneNotes[s.id] }, h('summary', {}, icon('pen', 14), h('span', {}, P.sceneNotes[s.id] ? 'Notes de mise en scène' : 'Ajouter des notes de mise en scène')),
     h('textarea.inp', { rows: 2, value: P.sceneNotes[s.id] || '', placeholder: 'Jeu, lumière, cadrage… (pas dans le script des acteurs)', oninput: (e) => { P.sceneNotes[s.id] = e.target.value; change({}); } })) : null;
-  return h('article.scene-card', {},
+  const del = async () => {
+    if (!(await confirmBox('Supprimer cette scène ?', `${s.heading} et tout son contenu (${els.length - (s.id ? 1 : 0)} élément(s)). Annulable avec la flèche ↶.`, 'Supprimer', true))) return;
+    if (s.id) deleteScene(P, s.id); else P.elements.splice(s.start, s.end - s.start + 1);
+    change({ structural: true }); renderTab(); toast('Scène supprimée.');
+  };
+  const card = h('article.scene-card', {},
     h('div.sc-top', {}, h('span.sc-n', { 'aria-label': `Scène ${num}` }, num || '·'), head),
     h('div.sc-info', {},
       h('div.chips', {}, ids.length ? ids.map(id => { const c = P.characters.find(x => x.id === id); if (!c) return null; const ch = h('span.chip.pchip', {}, h('i.dot'), c.name); setCharColor(ch, c.color, c.color2); return ch; }) : h('span.muted.small', {}, 'Aucun personnage ne parle')),
@@ -734,10 +764,17 @@ function sceneCard(s, i, sc, num) {
       h('button.btn.small.primary', { onclick: writeIt }, icon('pen', 14), h('span', {}, 'Écrire')),
       h('button.btn.small', { disabled: i === 0, title: 'Déplacer avant la scène précédente', onclick: () => { moveScene(P, i, i - 1); change({ structural: true }); renderTab(); } }, icon('up', 14), h('span', {}, 'Avant')),
       h('button.btn.small', { disabled: i === sc.length - 1, title: 'Déplacer après la scène suivante', onclick: () => { moveScene(P, i, i + 1); change({ structural: true }); renderTab(); } }, icon('down', 14), h('span', {}, 'Après')),
-      h('button.btn.small.ghost-danger', { onclick: async () => {
-        if (!(await confirmBox('Supprimer cette scène ?', `${s.heading} et tout son contenu (${els.length - (s.id ? 1 : 0)} élément(s)). Annulable avec ⌘Z.`, 'Supprimer', true))) return;
-        P.elements.splice(s.start, s.end - s.start + 1); change({ structural: true }); renderTab();
-      } }, icon('trash', 14), h('span', {}, 'Supprimer'))));
+      h('button.btn.small.ghost-danger', { onclick: del }, icon('trash', 14), h('span', {}, 'Supprimer'))));
+  // appui long (ou clic droit) sur la carte : écrire, dupliquer, supprimer
+  onLongPress(card, () => {
+    card.classList.add('lp-hold'); setTimeout(() => card.classList.remove('lp-hold'), 400);
+    actionSheet(num ? `Scène ${num}` : 'Début du scénario', s.heading, [
+      { label: 'Écrire dans cette scène', icon: 'pen', run: writeIt },
+      s.id ? { label: 'Dupliquer la scène', icon: 'plus', run: () => { const nid = duplicateScene(P, s.id); if (!nid) return; change({ structural: true }); renderTab(); toast('Scène dupliquée (la copie est juste après).'); setTimeout(() => document.querySelectorAll('.scene-card')[i + 1]?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60); } } : null,
+      { label: 'Supprimer la scène', icon: 'trash', danger: true, run: del },
+    ]);
+  }, { skip: (e) => !!e.target.closest('input, select, textarea, button, summary, a, .photos') });
+  return card;
 }
 function renderScenes(c) {
   const sc = scenesOf(P);

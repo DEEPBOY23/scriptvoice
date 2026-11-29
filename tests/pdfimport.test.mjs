@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { buildPDF } from '../app/js/pdf.js';
+import { readPdf, layoutToProject } from '../app/js/pdfimport.js';
+import { displayText, scenesOf, duplicateBlock, duplicateScene, deleteScene } from '../app/js/model.js';
+import { demoProject } from './pdf.test.mjs';
+
+const { jsPDF } = createRequire(import.meta.url)('jspdf');
+const font = f => readFileSync(new URL(`../app/fonts/${f}`, import.meta.url)).toString('base64');
+const fonts = { regular: font('CourierPrime-Regular.ttf'), bold: font('CourierPrime-Bold.ttf'), italic: font('CourierPrime-Italic.ttf') };
+const sig = (p) => p.elements.map(e => `${e.type}${e.cat ? '/' + e.cat : ''}:${displayText(p, e).replace(/\s+/g, ' ').trim()}`);
+
+function sample() {
+  const p = demoProject();
+  p.elements.splice(4, 0, { id: 'x1', type: 'dialogue', text: 'Il recule.', cat: 'reaction' });
+  p.elements.splice(9, 0, { id: 'x2', type: 'action', text: 'Le téléphone sonne.', cat: 'action' });
+  return p;
+}
+
+test('ouvrir un PDF SCRIPTVOICE : le scénario revient à l\'identique (classique, couleur, théâtre)', async () => {
+  const src = sample();
+  for (const opts of [{}, { colorNames: true, tintLines: true, sceneNumbers: true }, { layout: { style: 'stage', size: 13, spacing: 1.5, margins: 'wide', footer: 'Confidentiel', pageNum: 'bc' } }, { paper: 'Letter', titlePage: false }]) {
+    const pdf = await readPdf(buildPDF(jsPDF, fonts, src, { titlePage: true, ...opts }).output('arraybuffer'));
+    const p = layoutToProject(pdf);
+    assert.ok(p, JSON.stringify(opts));
+    assert.deepEqual(sig(p), sig(src), JSON.stringify(opts));
+    assert.deepEqual(p.characters.map(c => c.name).sort(), ['EMMA', 'LUCAS']);
+  }
+});
+
+test('PDF sans réplique : pas pris pour un scénario', async () => {
+  const doc = new jsPDF(); doc.text('Facture n° 12', 20, 20); doc.text('Total : 40 euros', 20, 30);
+  assert.equal(layoutToProject(await readPdf(doc.output('arraybuffer'))), null);
+});
+
+test('dupliquer / supprimer une réplique ou une scène', () => {
+  const p = sample();
+  const n = p.elements.length;
+  const id = p.elements.find(e => e.type === 'dialogue').id;
+  const nid = duplicateBlock(p, id);
+  assert.equal(p.elements.length, n + 2);                // nom + réplique
+  assert.notEqual(nid, id);
+  assert.equal(p.elements.find(e => e.id === nid).text, p.elements.find(e => e.id === id).text);
+  const s1 = scenesOf(p)[0];
+  p.sceneNotes = { [s1.id]: 'lumière froide' };
+  const sid = duplicateScene(p, s1.id);
+  assert.equal(scenesOf(p)[1].id, sid);
+  assert.equal(scenesOf(p)[1].end - scenesOf(p)[1].start, s1.end - s1.start);
+  assert.equal(p.sceneNotes[sid], 'lumière froide');
+  const k = scenesOf(p).length;
+  assert.ok(deleteScene(p, sid));
+  assert.equal(scenesOf(p).length, k - 1);
+  assert.ok(!p.sceneNotes[sid]);
+});
