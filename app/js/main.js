@@ -254,7 +254,7 @@ async function openProject(id, tab) {
     p.settings = { ...defaultSettings(), ...(p.settings || {}), commands: { ...defaultSettings().commands, ...(p.settings?.commands || {}) } };
     P = p;
     hist = { undo: [], redo: [], last: snap() };
-    editor = createEditor({ getProject: () => P, change, onPasteScript: pasteIntoEditor, onFlag: (id) => review.open(id), onFocusType: markType });
+    editor = createEditor({ getProject: () => P, signature: () => prefs.get('signEnd', true) ? (prefs.get('author', '') || P.author || '') : '', change, onPasteScript: pasteIntoEditor, onFlag: (id) => review.open(id), onFocusType: markType });
     review = createReview({ getProject: () => P, change: (o) => { change(o); editor.render(); refreshSide(); }, onClose: () => refreshSide(), onGoTo: (eid) => highlightRow(eid) });
   }
   curTab = TABS.some(t => t.id === tab) ? tab : 'write';
@@ -810,7 +810,11 @@ function renderExport(c) {
   L.title ||= {};
   const T = L.title;
   const o = { paper: P.settings.paperSize || 'A4', titlePage: L.titlePage ?? true, includeNotes: false, sceneNumbers: L.sceneNumbers ?? false, colorNames: prefs.get('exportColor', false), tintLines: prefs.get('exportTint', false) };
-  const opts = () => ({ ...o, sceneId: null, layout: L });
+  if (!P.author && prefs.get('author', '')) P.author = prefs.get('author', '');
+  const today = () => 'Le ' + new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+  // concept et signature : réglages gardés pour tous les épisodes (préférences de l'appareil)
+  const opts = () => ({ ...o, sceneId: null, layout: { ...L, title: { ...T, concept: T.concept ?? prefs.get('concept', '') },
+    signature: { on: prefs.get('signEnd', true), name: prefs.get('author', '') || P.author || '', date: prefs.get('signDate', false) ? today() : '' } } });
   const save = () => { change({}); upd(); };
   const info = h('p.muted.small');
   const live = h('div.ex-live');
@@ -915,7 +919,9 @@ function renderExport(c) {
           h('p.small.muted', {}, 'Pour une scène précise : touchez ', icon('file', 12), ' à côté d\'elle dans « Scènes ».')),
         sect('Page de titre', false,
           chk('Mettre une page de titre', () => o.titlePage, (v) => { o.titlePage = L.titlePage = v; }),
-          txt('Titre (par défaut : nom du projet)', () => T.text, (v) => { T.text = v; }),
+          opt('Concept (nom de la série, gardé pour tous les épisodes)', txt('ex. Les colocs', () => T.concept ?? prefs.get('concept', ''), (v) => { T.concept = v; prefs.set('concept', v); })),
+          h('div.ex-ep', {}, opt('N° d\'épisode', txt('ex. 3', () => T.epNum, (v) => { T.epNum = v.trim(); })),
+            opt('Nom de l\'épisode', txt(P.title || 'Nom du projet', () => T.text, (v) => { T.text = v; }))),
           txt('Sous-titre (ex. Épisode 1 — 2e version)', () => T.subtitle, (v) => { T.subtitle = v; }),
           h('div.ex-two', {}, txt('Mention (Écrit par)', () => T.credit, (v) => { T.credit = v || undefined; }),
             h('input.inp', { value: P.author || '', placeholder: 'Auteur', 'aria-label': 'Auteur', oninput: (e) => { P.author = e.target.value; save(); } })),
@@ -923,6 +929,11 @@ function renderExport(c) {
           h('textarea.inp', { rows: 2, value: P.contact || '', placeholder: 'Contact (en bas à gauche)', 'aria-label': 'Contact', oninput: (e) => { P.contact = e.target.value; save(); } }),
           opt('Place du titre', seg([['middle', 'Au milieu'], ['top', 'En haut']], () => T.pos || 'middle', (v) => { T.pos = v; })),
           logoBox),
+        sect('Signature', false,
+          chk('Signer à la fin de chaque script', () => prefs.get('signEnd', true), (v) => { prefs.set('signEnd', v); }),
+          h('input.inp', { value: prefs.get('author', '') || P.author || '', placeholder: 'Prénom et nom', 'aria-label': 'Prénom et nom', autocomplete: 'name', oninput: (e) => { prefs.set('author', e.target.value.trim()); upd(); } }),
+          chk('Ajouter la date sous la signature', () => prefs.get('signDate', false), (v) => { prefs.set('signDate', v); }),
+          h('p.small.muted', {}, 'Votre nom est gardé sur cet appareil : il signe tous vos scripts, et sert d\'auteur aux nouveaux projets.')),
         sect('En-têtes et bas de page', false,
           opt('Numéro de page', seg([['tr', 'En haut à droite'], ['bc', 'En bas au centre'], ['none', 'Aucun']], () => L.pageNum || 'tr', (v) => { L.pageNum = v; })),
           chk('Numéroter aussi la 1re page', () => L.numFirst, (v) => { L.numFirst = v; }),

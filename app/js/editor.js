@@ -6,7 +6,7 @@ const NEXT = { scene: 'action', action: 'action', character: 'dialogue', paren: 
 const CYCLE = ['action', 'character', 'paren', 'dialogue', 'transition', 'scene'];
 const PLACEHOLDER = { scene: 'INT. LIEU — JOUR', action: 'Action…', character: 'PERSONNAGE', paren: '(indication)', dialogue: 'Réplique…', transition: 'COUPE FRANCHE :' };
 
-export function createEditor({ getProject, change, onFlag, onFocusType, onPasteScript }) {
+export function createEditor({ getProject, change, onFlag, onFocusType, onPasteScript, signature }) {
   const root = h('div.script', { role: 'textbox', 'aria-label': 'Scénario', 'aria-multiline': 'true' });
   let focusedId = null;
   let ac = null; // autocomplétion
@@ -185,6 +185,8 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     root.replaceChildren(...p.elements.map(row));
     if (!p.elements.length) root.append(h('div.empty-script', {}, h('p', {}, 'Page blanche.'), h('p.muted', {}, 'Tapez pour écrire, ou collez un script : les personnages sont reconnus en couleur.'),
       h('button.btn.primary', { onclick: () => { p.elements.push(el('scene', '')); change({ structural: true }); render(); focus(p.elements[0].id); } }, 'Commencer par une scène')));
+    const sig = p.elements.length && signature?.();
+    if (sig) root.append(h('div.script-sign', { 'aria-label': 'Signature' }, h('span.ss-rule'), h('span', {}, sig)));
     root.querySelectorAll('textarea').forEach(t => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; });
     root.style.minHeight = '';
     if (window.scrollY !== y) window.scrollTo(0, y);

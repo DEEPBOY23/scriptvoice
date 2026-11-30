@@ -65,7 +65,14 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
       doc.addImage(T.logo.src, 'JPEG', P.w / 2 - ww / 2, y - (T.pos === 'top' ? 0 : hh + G.line), ww, hh);
       if (T.pos === 'top') r += Math.ceil(hh / G.line) + 2;
     }
-    const titleLines = wrap((T.text || p.title || 'SANS TITRE').toUpperCase(), 50);
+    if (T.concept) {          // nom du concept / de la série, au-dessus de l'épisode, en plus grand
+      doc.setFontSize(FS * 1.5);
+      wrap(T.concept.toUpperCase(), 34).forEach(l => { center(l, r, true); r += 2; });
+      doc.setFontSize(FS);
+      r += 1;
+    }
+    const ep = T.text || p.title || 'SANS TITRE';
+    const titleLines = wrap(((T.concept && T.epNum ? `Épisode ${T.epNum} : ` : '') + (T.concept ? `« ${ep} »` : ep)).toUpperCase(), 50);
     titleLines.forEach((l, i) => center(l, r + i, true));
     r += titleLines.length + 1;
     if (T.subtitle) { wrap(T.subtitle, 50).forEach(l => center(l, r++)); }
@@ -118,6 +125,18 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
       }
     });
   });
+
+  // Signature à la fin du script : un trait puis le prénom et le nom, à droite
+  const sig = L.signature?.on !== false && L.signature?.name?.trim();
+  if (sig && pages.length) {
+    let row = pages[pages.length - 1].lines.length + 3;
+    if (row + 2 > G.lines) { doc.addPage(); row = 1; }
+    const w = Math.min(3, Math.max(1.6, sig.length * CW + 0.3));
+    doc.setFillColor(0, 0, 0); doc.rect(G.right - w, G.top + row * G.line - 0.02, w, 0.012, 'F');
+    doc.setFont('CourierPrime', 'normal');
+    doc.text(sig, G.right, at(row), { align: 'right' });
+    if (L.signature.date) { doc.setFontSize(Math.min(10, FS)); doc.text(L.signature.date, G.right, at(row + 1), { align: 'right' }); doc.setFontSize(FS); }
+  }
 
   // Notes de réalisation : section séparée, jamais mêlée au scénario
   if (includeNotes) {

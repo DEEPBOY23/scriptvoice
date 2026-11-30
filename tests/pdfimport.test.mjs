@@ -54,3 +54,17 @@ test('dupliquer / supprimer une réplique ou une scène', () => {
   assert.equal(scenesOf(p).length, k - 1);
   assert.ok(!p.sceneNotes[sid]);
 });
+
+test('page de titre avec concept et épisode, signature en fin de script : relus sans abîmer le scénario', async () => {
+  const src = sample();
+  const layout = { title: { concept: 'Les colocs', epNum: '3', text: 'La sauce' }, signature: { name: 'Dylan Martin', date: 'Le 30 novembre 2026' } };
+  const texts = [];
+  class Spy { addFileToVFS() {} addFont() {} setFont() {} setFontSize() {} setProperties() {} setTextColor() {} setFillColor() {} addPage() {} rect() {} addImage() {} text(t) { texts.push(t); } }
+  buildPDF(Spy, { regular: 1, bold: 1 }, src, { layout });
+  for (const t of ['LES COLOCS', 'ÉPISODE 3 : « LA SAUCE »', 'Dylan Martin', 'Le 30 novembre 2026']) assert.ok(texts.includes(t), t);
+  const p = layoutToProject(await readPdf(buildPDF(jsPDF, fonts, src, { layout }).output('arraybuffer')));
+  assert.deepEqual(sig(p), sig(src));
+  assert.equal(p.title, 'La sauce');
+  assert.equal(p.settings.layout.title.concept, 'Les colocs');
+  assert.equal(p.settings.layout.title.epNum, '3');
+});

@@ -85,6 +85,7 @@ export function layoutToProject(pdf, { title = '' } = {}) {
       if (l.size < body * 0.8) return;
       t = t.replace(/^\d+[A-Z]?\s+(?=\S)/, (m) => (inch(l.x) < -0.2 ? '' : m)).replace(/\s+\d+[A-Z]?$/, (m) => (l.end > p.w - 0.9 * PT ? '' : m));
       if (inch(l.x) < -0.2 && /^\d+[A-Z]?$/.test(t)) return;
+      if (/^_{3,}$/.test(t.trim())) return;
       rows.push({ ...l, text: t.trim(), page: pi });
     });
   });
@@ -101,6 +102,7 @@ export function layoutToProject(pdf, { title = '' } = {}) {
     if (MORE.test(t)) return 'more';
     if (dx < 0.5 && SCENE.test(t)) return 'scene';
     if (dx > 3 && isUpper(t) && TRANS.test(t)) return 'transition';
+    if (dx > 3) return 'more';      // texte calé à droite (signature, date…) : hors scénario
     if (stage) {
       if (dx < 0.15 && isUpper(t) && t.length <= 40 && !/[.!?]$/.test(t.replace(/\(.*\)$/, '').trim())) return 'character';
       if (dx >= 0.15 && dx < 1.2) return t.startsWith('(') ? 'paren' : 'dialogue';
@@ -151,7 +153,13 @@ export function layoutToProject(pdf, { title = '' } = {}) {
 
   if (titlePage) {      // titre, auteur, contact
     const tl = toLines(titlePage, body).filter(l => !l.smallOnly).map(l => l.text);
-    if (!title && tl[0]) p.title = tl[0].charAt(0) + tl[0].slice(1).toLowerCase();
+    const cap = (t) => t.charAt(0) + t.slice(1).toLowerCase();
+    const ei = tl.findIndex(t => /«.*»/.test(t));       // « ÉPISODE » sous le nom du concept
+    if (ei > 0) {
+      const m = tl[ei].match(/^(?:ÉPISODE\s+(\S+)\s*:\s*)?«\s*(.*?)\s*»/i);
+      if (!title && m) p.title = cap(m[2]);
+      p.settings = { ...(p.settings || {}), layout: { title: { concept: cap(tl.slice(0, ei).join(' ')), ...(m?.[1] ? { epNum: m[1] } : {}) } } };
+    } else if (!title && tl[0]) p.title = cap(tl[0]);
     const k = tl.findIndex(t => /^(écrit|ecrit|written|scénario|de|par)\b/i.test(t));
     if (k >= 0 && tl[k + 1]) p.author = tl[k + 1];
   }
