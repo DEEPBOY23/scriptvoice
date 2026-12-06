@@ -16,12 +16,55 @@ export async function readPdf(buf) {
     const pg = await doc.getPage(n);
     const vp = pg.getViewport({ scale: 1 });
     const tc = await pg.getTextContent();
-    pages.push({ w: vp.width, h: vp.height, items: tc.items.filter(i => i.str != null).map(i => ({
+    const items = tc.items.filter(i => i.str != null).map(i => ({
       s: i.str, x: i.transform[4], y: vp.height - i.transform[5], w: i.width, size: Math.hypot(i.transform[0], i.transform[1]) || 12, font: i.fontName,
-    })) });
+    }));
+    // couleur de chaque morceau de texte (noms des personnages en couleur), lue dans les ordres de dessin
+    try {
+      const ol = await pg.getOperatorList(), O = pdfjs.OPS, shown = [];
+      let fill = '#000000';
+      ol.fnArray.forEach((fn, k) => {
+        const a = ol.argsArray[k];
+        if (fn === O.setFillRGBColor) fill = typeof a[0] === 'string' ? a[0] : '#' + [...a].slice(0, 3).map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+        else if (fn === O.setFillGray) fill = '#' + Math.round(a[0] * 255).toString(16).padStart(2, '0').repeat(3);
+        else if (fn === O.showText) shown.push({ t: (a[0] || []).map(g => g?.unicode || '').join('').replace(/\s+/g, ''), c: fill });
+      });
+      let j = 0;
+      for (const it of items) {
+        const t = it.s.replace(/\s+/g, '');
+        if (!t) continue;
+        const at = shown.findIndex((o, n) => n >= j && o.t === t);
+        if (at >= 0) { it.color = shown[at].c; j = at + 1; }
+      }
+    } catch { /* sans couleurs */ }
+    pages.push({ w: vp.width, h: vp.height, items });
   }
   const meta = await doc.getMetadata().catch(() => null);
-  return { pages, title: meta?.info?.Title || '' };
+  return { pages, title: meta?.info?.Title || '', keywords: meta?.info?.Keywords || '' };
+}
+
+// Copie exacte du projet glissée dans les propriétés du PDF (champ « mots-clés ») à l'export :
+// en rouvrant ce PDF dans l'appli, on retrouve le projet tel quel (personnages, couleurs, répliques, ACT/REACT…).
+const TAG = 'SCRIPTVOICE1:', TAG0 = 'SCRIPTVOICE0:';
+const toB64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+const fromB64 = (b) => Uint8Array.from(atob(b), c => c.charCodeAt(0));
+const pipe = async (u8, T) => new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new T('deflate-raw'))).arrayBuffer());
+export async function packProject(p) {
+  const json = JSON.stringify(p, (k, v) => (typeof v === 'string' && v.startsWith('data:') && v.length > 40000 ? undefined : v));
+  const u8 = new TextEncoder().encode(json);
+  if (typeof CompressionStream === 'undefined') return TAG0 + toB64(u8);
+  return TAG + toB64(await pipe(u8, CompressionStream));
+}
+export async function unpackProject(kw) {
+  try {
+    kw = String(kw || '').trim();
+    let u8;
+    if (kw.startsWith(TAG)) u8 = await pipe(fromB64(kw.slice(TAG.length)), DecompressionStream);
+    else if (kw.startsWith(TAG0)) u8 = fromB64(kw.slice(TAG0.length));
+    else return null;
+    const p = JSON.parse(new TextDecoder().decode(u8));
+    return p && Array.isArray(p.elements) ? p : null;
+  } catch { return null; }
 }
 
 const mode = (arr) => { const c = new Map(); let best = null, bn = 0; for (const v of arr) { const n = (c.get(v) || 0) + 1; c.set(v, n); if (n > bn) { bn = n; best = v; } } return best; };
@@ -49,12 +92,13 @@ function toLines(page, body) {
       s += i.s; end = i.x + (i.w || i.s.length * body * 0.6);
     }
     return { y: l.y, x: main[0]?.x ?? l.items[0].x, end: end ?? 0, text: s.replace(/\s+/g, ' ').trim(), smallOnly: !main.length, smallText: small.map(i => i.s).join(' ').trim(),
-      tag: tag === 'ACT' ? 'action' : tag === 'REACT' ? 'reaction' : null, font: main[0]?.font, size: main[0]?.size || body };
+      tag: tag === 'ACT' ? 'action' : tag === 'REACT' ? 'reaction' : null, font: main[0]?.font, size: main[0]?.size || body,
+      color: main[0]?.color, color2: main.length > 1 && main.at(-1).color !== main[0].color ? main.at(-1).color : null };
   }).filter(l => l.text || l.smallOnly);
 }
 
 // Pages lues -> projet SCRIPTVOICE. Renvoie null si le PDF ne ressemble pas à un scénario (aucune réplique trouvée).
-export function layoutToProject(pdf, { title = '' } = {}) {
+export function layoutToProject(pdf, { title = '', collect = null } = {}) {
   const all = pdf.pages.flatMap(p => p.items).filter(i => i.s.trim());
   if (!all.length) return null;
   const body = mode(all.map(i => Math.round(i.size)));
@@ -77,9 +121,12 @@ export function layoutToProject(pdf, { title = '' } = {}) {
   // Retire numéros de page, en-têtes / bas de page (petits caractères), numéros de scène dans la marge
   const top = Math.min(...pages.flatMap(p => p.lines.filter(l => !l.smallOnly).map(l => l.y)));
   const rows = [];
+  let orphan = null;     // sigle ACT / REACT resté seul (sa ligne est passée à la page suivante)
   pages.forEach((p, pi) => {
     p.lines.forEach(l => {
-      if (l.smallOnly) return;
+      if (l.smallOnly) { const m = l.smallText.match(/^(RE)?ACT$/); if (m) orphan = m[1] ? 'reaction' : 'action'; return; }
+      if (orphan && !l.tag && /^(RE)?ACT$/.test(l.smallText || '') === false) { l = { ...l, tag: orphan }; }
+      orphan = null;
       let t = l.text;
       if (/^\d+\.?$/.test(t) && (l.y <= top + 2 || l.y > p.h - 1.1 * PT)) return;             // numéro de page
       if (l.size < body * 0.8) return;
@@ -97,6 +144,8 @@ export function layoutToProject(pdf, { title = '' } = {}) {
   const far = rows.filter(r => inch(r.x) >= 1.6 && inch(r.x) < 3 && isUpper(r.text) && !TRANS.test(r.text)).length;
   const stage = far < 2 && rows.filter(r => inch(r.x) > 0.15 && inch(r.x) < 0.9).length > rows.length * 0.3;
 
+  // police des en-têtes de scène (pour reconnaître un en-tête sans INT./EXT.)
+  const headFont = mode(rows.filter(r => inch(r.x) < 0.5 && SCENE.test(r.text)).map(r => r.font));
   const kind = (r, prev) => {
     const dx = inch(r.x), t = r.text;
     if (MORE.test(t)) return 'more';
@@ -112,15 +161,19 @@ export function layoutToProject(pdf, { title = '' } = {}) {
       if (dx >= 0.6 && dx < 1.6) return prev && ['character', 'paren', 'dialogue'].includes(prev) ? 'dialogue' : 'action';
       if (dx >= 1.2 && prev === 'paren' && !/^\(/.test(t)) return 'paren';
     }
-    if (dx < 0.5 && r.font !== bodyFont && isUpper(t)) return 'scene';
+    if (dx < 0.5 && !r.tag && headFont && r.font === headFont && headFont !== bodyFont && isUpper(t) && !/[.!?…]$/.test(t)) return 'scene';
     return 'action';
   };
 
   const p = newProject({ title: title || 'Scénario importé', nameKind: 'définitif' });
   const els = [];
   let prevKind = null, prevRow = null, cur = null, speaker = null;
-  for (const r of rows) {
+  let carry = null;      // sigle posé à côté du nom : il vaut pour la ligne d'après
+  for (let r of rows) {
     let k = kind(r, prevKind);
+    if (k === 'character' && r.tag) { carry = r.tag; r = { ...r, tag: null }; }
+    else if (carry && k !== 'more') { if (!r.tag && k !== 'scene' && k !== 'transition') r = { ...r, tag: carry }; carry = null; }
+    if (collect) collect.push({ page: r.page, dx: Math.round(inch(r.x) * 10) / 10, text: r.text, guess: k, tag: r.tag });
     const newPara = !prevRow || r.page !== prevRow.page || r.y - prevRow.y > lh * 1.5;
     if (k === 'more') { prevRow = r; continue; }
     if (k === 'character') {
@@ -130,6 +183,8 @@ export function layoutToProject(pdf, { title = '' } = {}) {
       // nom répété après un saut de page : la réplique continue
       if (/\((SUITE|CONT'?D|CONTINUED)\)/i.test(r.text) && speaker && speaker.base === base) { prevKind = cur?.type || 'character'; prevRow = { ...r, page: -1 }; continue; }
       const c = addCharacter(p, base);
+      const dark = (h) => !h || /^#(0{6}|1{6}|2{6}|3{6})$/i.test(h);
+      if (!c.fromPdf && !dark(r.color)) { c.color = r.color; if (r.color2 && !dark(r.color2)) c.color2 = r.color2; c.fromPdf = 1; }
       els.push(el('character', '', { charId: c.id, ...(ext ? { ext } : {}) }));
       speaker = { base }; cur = null;
     } else if (k === 'dialogue' || k === 'paren') {
@@ -150,6 +205,7 @@ export function layoutToProject(pdf, { title = '' } = {}) {
   if (!p.elements.some(e => e.type === 'character')) return null;
   const used = new Set(p.elements.filter(e => e.charId).map(e => e.charId));
   p.characters = p.characters.filter(c => used.has(c.id));
+  p.characters.forEach(c => delete c.fromPdf);
 
   if (titlePage) {      // titre, auteur, contact
     const tl = toLines(titlePage, body).filter(l => !l.smallOnly).map(l => l.text);

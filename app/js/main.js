@@ -184,8 +184,17 @@ async function importFile(f) {
 async function importPdf(f) {
   const t = toast('Lecture du PDF…', { ms: 60000 });
   try {
-    const { readPdf, layoutToProject, plainText } = await import('./pdfimport.js');
+    const { readPdf, layoutToProject, plainText, unpackProject } = await import('./pdfimport.js');
     const pdf = await readPdf(await f.arrayBuffer());
+    const same = await unpackProject(pdf.keywords);     // PDF sorti de SCRIPTVOICE : copie exacte du projet
+    if (same) {
+      same.id = uid('p_'); same.updatedAt = Date.now();
+      same.settings = { ...defaultSettings(), ...(same.settings || {}) };
+      await store.putProject(same);
+      t?.remove?.();
+      toast(`« ${same.title} » retrouvé à l'identique.`, { ms: 5000 });
+      return go(`#/p/${same.id}/write`);
+    }
     const name = pdf.title || f.name.replace(/\.pdf$/i, '').replace(/[-_]+/g, ' ');
     let p = layoutToProject(pdf, { title: pdf.title });
     if (!p) {
@@ -802,7 +811,9 @@ async function fonts() {
 async function makePDF(opts) {
   if (!window.jspdf) await new Promise((res, rej) => document.head.append(h('script', { src: 'vendor/jspdf.umd.min.js', onload: res, onerror: () => rej(new Error('jsPDF introuvable')) })));
   const { buildPDF } = await import('./pdf.js');
-  return buildPDF(window.jspdf.jsPDF, await fonts(), P, opts);
+  const { packProject } = await import('./pdfimport.js');
+  const embed = await packProject(P).catch(() => '');
+  return buildPDF(window.jspdf.jsPDF, await fonts(), P, { ...opts, embed });
 }
 
 function renderExport(c) {

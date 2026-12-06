@@ -68,3 +68,30 @@ test('page de titre avec concept et épisode, signature en fin de script : relus
   assert.equal(p.settings.layout.title.concept, 'Les colocs');
   assert.equal(p.settings.layout.title.epNum, '3');
 });
+
+test('un PDF sorti de SCRIPTVOICE se rouvre à l\'identique (copie glissée dans le PDF)', async () => {
+  const { packProject, unpackProject } = await import('../app/js/pdfimport.js');
+  const fonts = { regular: font('CourierPrime-Regular.ttf'), bold: font('CourierPrime-Bold.ttf'), italic: font('CourierPrime-Italic.ttf') };
+  const src = demoProject();
+  src.elements.find(e => e.type === 'dialogue').cat = 'reaction';
+  const embed = await packProject(src);
+  const pdf = await readPdf(buildPDF(jsPDF, fonts, src, { titlePage: true, embed }).output('arraybuffer'));
+  const back = await unpackProject(pdf.keywords);
+  assert.deepEqual(back.elements, src.elements);
+  assert.deepEqual(back.characters, src.characters);
+  assert.equal(await unpackProject('autre chose'), null);
+});
+
+test('PDF sans copie, tout en majuscules, noms en couleur : actions ACT gardées, couleurs relues', async () => {
+  const fonts = { regular: font('CourierPrime-Regular.ttf'), bold: font('CourierPrime-Bold.ttf'), italic: font('CourierPrime-Italic.ttf') };
+  const src = sample();
+  src.elements.forEach(e => { e.text = (e.text || '').toUpperCase(); });
+  src.elements.filter(e => e.type === 'action').forEach(e => { e.cat = 'action'; });
+  src.characters[0].color = '#a27640'; src.characters[1].color = '#5c819a';
+  const pdf = await readPdf(buildPDF(jsPDF, fonts, src, { titlePage: true, colorNames: true }).output('arraybuffer'));
+  const p = layoutToProject(pdf);
+  assert.deepEqual(sig(p), sig(src));
+  const col = Object.fromEntries(p.characters.map(c => [c.name, c.color]));
+  const want = Object.fromEntries(src.characters.map(c => [c.name, c.color]));
+  assert.deepEqual(col, want);
+});

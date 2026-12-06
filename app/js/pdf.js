@@ -46,7 +46,7 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
   const style = (bold, italic) => italic && (bold ? hasBI : hasI) ? (bold ? 'bolditalic' : 'italic') : bold ? 'bold' : 'normal';
   doc.setFont('CourierPrime', 'normal');
   doc.setFontSize(FS);
-  doc.setProperties({ title: p.title || 'Scénario', author: p.author || '', creator: 'SCRIPTVOICE' });
+  doc.setProperties({ title: p.title || 'Scénario', author: p.author || '', creator: 'SCRIPTVOICE', ...(opts.embed ? { keywords: opts.embed } : {}) });
 
   let first = true;
   const nextPage = () => { if (!first) doc.addPage(); first = false; };
