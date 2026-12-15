@@ -99,7 +99,7 @@ const go = (hash) => { if (location.hash !== hash) location.hash = hash; else ro
 // Accueil : bibliothèque
 async function renderHome() {
   document.title = 'SCRIPTVOICE';
-  const list = await store.listProjects();
+  const list = (await store.listProjects()).sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));   // épinglés en haut
   const q = h('input.inp.search', { type: 'search', placeholder: 'Rechercher un titre, un personnage, une réplique…', 'aria-label': 'Rechercher' });
   const grid = h('div.lib');
   const fill = () => {
@@ -123,12 +123,34 @@ async function renderHome() {
 
 function card(p) {
   const sc = scenesOf(p).filter(s => s.id).length;
-  return h('a.card', { href: `#/p/${p.id}/write` },
+  const c = h('a.card', { href: `#/p/${p.id}/write`, class: p.pinned ? 'pinned' : '' },
+    p.pinned ? h('span.card-pin', { title: 'Épinglé', 'aria-label': 'Épinglé' }, icon('pin', 14)) : null,
     h('div.card-page', { 'aria-hidden': 'true' }, p.elements.slice(0, 7).map(e => h('div', { class: 'mini-' + e.type }, displayText(p, e).slice(0, 40)))),
     h('div.card-body', {},
       h('h3', {}, p.title || 'Sans titre'),
       h('p.muted', {}, [`${sc} scène${sc > 1 ? 's' : ''}`, `${p.characters.length} perso.`, `≈ ${fmtDuration(estimateDuration(p))}`].join(' · ')),
       h('p.card-foot', {}, h('span.muted', {}, fmtDate(p.updatedAt)))));
+  // appui long (ou clic droit) : épingler / supprimer
+  onLongPress(c, () => cardMenu(p));
+  return c;
+}
+
+function cardMenu(p) {
+  const sc = scenesOf(p).filter(s => s.id).length;
+  actionSheet(p.title || 'Sans titre', `${sc} scène${sc > 1 ? 's' : ''} · modifié ${fmtDate(p.updatedAt)}`, [
+    { label: p.pinned ? 'Désépingler' : 'Épingler en haut de la liste', icon: 'pin', run: async () => {
+      if (p.pinned) delete p.pinned; else p.pinned = true;
+      await store.putProject(p);                 // la date de modification ne change pas
+      toast(p.pinned ? `« ${p.title} » est épinglé en haut.` : `« ${p.title} » n'est plus épinglé.`);
+      renderHome();
+    } },
+    { label: 'Supprimer le script', icon: 'trash', danger: true, run: async () => {
+      if (!(await confirmBox('Supprimer ce script ?', `« ${p.title || 'Sans titre'} » sera effacé de cet appareil, pour de bon (pas de corbeille). Si vous voulez le garder quelque part, faites d'abord « Synchroniser → Envoyer » ou un export PDF.`, 'Supprimer définitivement', true))) return;
+      await store.deleteProject(p);
+      toast(`« ${p.title} » supprimé.`);
+      renderHome();
+    } },
+  ]);
 }
 
 async function newProjectDialog() {

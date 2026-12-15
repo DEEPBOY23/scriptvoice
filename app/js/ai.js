@@ -6,13 +6,17 @@ import { prefs } from './store.js';
 export const PROVIDERS = {
   openai: { label: 'ChatGPT (OpenAI)', model: 'gpt-5-mini', keyUrl: 'https://platform.openai.com/api-keys', keyHint: 'sk-…' },
   claude: { label: 'Claude (Anthropic)', model: 'claude-haiku-5-5', keyUrl: 'https://console.anthropic.com/settings/keys', keyHint: 'sk-ant-…' },
-  gemini: { label: 'Gemini (Google)', model: 'gemini-2.5-flash', keyUrl: 'https://aistudio.google.com/apikey', keyHint: 'AIza…' },
+  gemini: { label: 'Gemini (Google)', model: 'gemini-3.5-flash-lite', keyUrl: 'https://aistudio.google.com/apikey', keyHint: 'AIza…' },
 };
+
+const RETIRED = /^gemini-(1\.|2\.0|2\.5)/;
 
 export function aiConf() {
   const c = prefs.get('ai', {}) || {};
   const provider = PROVIDERS[c.provider] ? c.provider : 'claude';
   const keys = c.keys || {}, models = c.models || {};
+  // anciens modèles fermés par le service : on passe au modèle par défaut actuel
+  for (const [k, m] of Object.entries(models)) if (RETIRED.test(m || '')) models[k] = PROVIDERS[k]?.model;
   return { provider, key: keys[provider] || '', model: models[provider] || PROVIDERS[provider].model, keys, models };
 }
 export function setAiConf({ provider, key, model }) {
@@ -53,7 +57,7 @@ async function call({ provider, key, model }, system, user) {
     headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
     body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: user }] }] }) });
   j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error?.message || 'HTTP ' + r.status);
+  if (!r.ok) throw new Error(/no longer available|not found/i.test(j.error?.message || '') ? `Le modèle « ${model} » n'est plus proposé par Google. Mettez « ${PROVIDERS.gemini.model} » dans le champ Modèle.` : j.error?.message || 'HTTP ' + r.status);
   return (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
 }
 
