@@ -1,7 +1,7 @@
 // SCRIPTVOICE — application (PWA, local-first, sans compte).
 import { h, icon, btn, toast, modal, confirmBox, fmtTime, fmtDate, download, slug, setCharColor, onLongPress, actionSheet } from './ui.js';
 import { store, TRASH_DAYS, prefs } from './store.js';
-import { newProject, addCharacter, renameCharacter, el, displayText, scenesOf, moveScene, estimateDuration, fmtDuration, uid, norm, TYPE_SHORT, defaultSettings, findCharacterByName, CHAR_COLORS, COLOR_PRESETS, GRADIENTS, insertTake, duplicateScene, deleteScene, forVersion, formatSceneHeading as formatSceneHeadingSafe } from './model.js';
+import { reactRoles, newProject, addCharacter, renameCharacter, el, displayText, scenesOf, moveScene, estimateDuration, fmtDuration, uid, norm, TYPE_SHORT, defaultSettings, findCharacterByName, CHAR_COLORS, COLOR_PRESETS, GRADIENTS, insertTake, duplicateScene, deleteScene, forVersion, formatSceneHeading as formatSceneHeadingSafe } from './model.js';
 import { createEditor } from './editor.js';
 import { createReview, reviewItems } from './review.js';
 import { toFountain, fromFountain, toScriptText } from './fountain.js';
@@ -160,6 +160,12 @@ function cardMenu(p) {
       await store.putProject(p);                 // la date de modification ne change pas
       toast(p.pinned ? `« ${p.title} » est épinglé en haut.` : `« ${p.title} » n'est plus épinglé.`);
       renderHome();
+    } },
+    { label: 'Renommer', icon: 'pen', run: async () => {
+      const v = await modal('Renommer le scénario', h('input.inp', { name: 't', value: p.title || '', autocomplete: 'off', 'aria-label': 'Nouveau titre' }), [{ label: 'Annuler', value: null }, { label: 'Renommer', primary: true, collect: d => d.querySelector('[name=t]').value.trim() }]);
+      if (!v || v === p.title) return;
+      p.title = v; p.updatedAt = Date.now(); await store.putProject(p);
+      toast(`Renommé en « ${v} ».`); renderHome();
     } },
     { label: 'Mettre à la corbeille', icon: 'trash', danger: true, run: async () => {
       await store.trashProject(p);
@@ -449,14 +455,21 @@ function actorView() {
     h('option', { value: '' }, 'Surligner un rôle…'), P.characters.map(c => h('option', { value: c.id, selected: hlChar === c.id }, c.name)));
   let cur = null;
   const body = h('div.actor');
-  for (const e of forVersion(P.elements, prefs.get('scriptVersion', 'tech'))) {
-    if (e.pending) continue;
+  const list = forVersion(P.elements, prefs.get('scriptVersion', 'tech')).filter(e => !e.pending);
+  const roles = reactRoles(list);
+  // prénom suivi seulement de réactions muettes : pas affiché seul, il va sur la ligne de la réaction
+  const muteCue = (k) => { let j = k + 1, n = 0; while (['dialogue', 'paren'].includes(list[j]?.type)) { if (roles.get(list[j].id) !== 'mute') return false; n++; j++; } return n > 0; };
+  for (const [k, e] of list.entries()) {
     const t = displayText(P, e);
-    if (!t) continue;
-    if (e.type === 'character') cur = e.charId;
+    if (!t && e.type !== 'character') continue;
+    if (e.type === 'character') { cur = e.charId; if (muteCue(k) || !t) continue; }
     else if (!['paren', 'dialogue'].includes(e.type)) cur = null;
     const node = h('div.ar', { 'data-id': e.id, class: `a-${e.type}${e.cat ? ' cat-' + e.cat : ''}${(cur && cur === hlChar && ['character', 'paren', 'dialogue'].includes(e.type)) || (hlChar && e.type === 'action' && e.who === hlChar) ? ' mine' : ''}` }, e.shot ? h('span.ar-shot', {}, `[${e.shot}]`) : null, e.type === 'cam' ? h('span.cam-ico', {}, icon('video', 14)) : null, e.cat ? h('span.cattag', { class: 'ct-' + e.cat }, e.cat === 'action' ? 'ACT' : 'REACT') : null, t);
     if (e.type === 'character') { const cc = P.characters.find(c => c.id === e.charId); setCharColor(node, cc?.color, cc?.color2); }
+    const actor = e.type === 'action' && e.cat === 'action' && e.who ? P.characters.find(c => c.id === e.who)
+      : e.type === 'dialogue' && roles.get(e.id) === 'mute' && cur ? P.characters.find(c => c.id === cur) : null;
+    if (e.type === 'dialogue' && roles.get(e.id) === 'mute') node.classList.add('a-mute');
+    if (actor) { const lb = h('span.inl-who', {}, actor.name.toUpperCase()); setCharColor(lb, actor.color, actor.color2); const s = node.querySelector('.ar-shot'); node.insertBefore(lb, s ? s.nextSibling : node.firstChild); }
     body.append(node);
   }
   return h('div.actor-wrap', {}, h('div.actor-tools', {}, sel, h('span.muted.small', {}, 'Lecture seule · notes de réalisation masquées')), body);

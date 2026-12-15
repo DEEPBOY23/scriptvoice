@@ -127,7 +127,7 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
       if (ln.tag && tags) {     // sigle « ACT » / « REACT » juste à gauche du texte
         doc.setFont('CourierPrime', 'bold'); doc.setFontSize(7 * FS / 12); doc.setTextColor(110, 110, 110);
         doc.text(ln.tag === 'action' ? 'ACT' : 'REACT', lineX(ln) - 0.12, at(row) - 0.02, { align: 'right' });
-        const who = ln.tag === 'action' && ln.who && (p.characters || []).find(c => c.id === ln.who);
+        const who = ln.who && (p.characters || []).find(c => c.id === ln.who);
         if (who) {     // à qui est l'action : prénom sous « ACT », à sa couleur en version couleur
           doc.setFontSize(6.5 * FS / 12);
           if (colorNames && inkFor[who.id]) doc.setTextColor(...inkFor[who.id]);

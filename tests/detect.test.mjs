@@ -68,3 +68,27 @@ test('ACT : le personnage qui fait l\'action est retenu', async () => {
   categorize(q, d.id, null);
   assert.equal(d.type, 'dialogue'); assert.ok(!('who' in d));
 });
+
+test('durée : ACT et REACT ne comptent pas', async () => {
+  const { estimateDuration, el } = await import('../app/js/model.js');
+  const base = [el('character', '', { charId: 'a' }), el('dialogue', 'Tu comptes rester planté là toute la nuit ?')];
+  const p = { characters: [], elements: base };
+  const d0 = estimateDuration(p);
+  p.elements = [...base, el('action', 'Dylan pose la boîte et s\'assoit en face de lui, sans un mot, très lentement.', { cat: 'action' }), el('character', '', { charId: 'a' }), el('dialogue', 'Il soupire longuement en regardant par la fenêtre.', { cat: 'reaction' })];
+  assert.equal(estimateDuration(p), d0);
+});
+
+test('REACT : changer qui réagit', async () => {
+  const { setReactor, el } = await import('../app/js/model.js');
+  const mk = (...e) => ({ characters: [{ id: 'a', name: 'A' }, { id: 'f', name: 'F' }], elements: e });
+  const sig = (p) => p.elements.map(e => e.type === 'character' ? '@' + e.charId : e.type + (e.cat ? '/' + e.cat : '')).join(' ');
+  // réaction seule sous son prénom : le prénom change
+  let r = el('dialogue', 'Elle soupire.', { cat: 'reaction' }); let p = mk(el('character', '', { charId: 'a' }), r);
+  assert.ok(setReactor(p, r.id, 'f')); assert.equal(sig(p), '@f dialogue/reaction');
+  // réaction (ton) avant une réplique : elle part sous le nouveau prénom, la réplique reste
+  r = el('dialogue', 'sèche', { cat: 'reaction' }); p = mk(el('character', '', { charId: 'a' }), r, el('dialogue', 'Non.'));
+  setReactor(p, r.id, 'f'); assert.equal(sig(p), '@f dialogue/reaction @a dialogue');
+  // réaction au milieu : prénom remis pour la suite
+  r = el('dialogue', 'Il rit.', { cat: 'reaction' }); p = mk(el('character', '', { charId: 'a' }), el('dialogue', 'Oui.'), r, el('dialogue', 'Bon.'));
+  setReactor(p, r.id, 'f'); assert.equal(sig(p), '@a dialogue @f dialogue/reaction @a dialogue');
+});

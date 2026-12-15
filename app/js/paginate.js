@@ -83,7 +83,7 @@ function buildUnits(p, elements, opts) {
       const role = roles.get(e.id);
       if (role === 'mute') {          // réaction muette : comme une action, à sa place
         speech = null;
-        units.push({ kind: 'action', lines: wrap(t, opts.G.W.action).map((text, k) => ({ type: 'action', text, italic: true, tag: k === 0 ? 'reaction' : undefined, shot: k === 0 ? e.shot || cue.shot : undefined })), before: 1 });
+        units.push({ kind: 'action', lines: wrap(t, opts.G.W.action).map((text, k) => ({ type: 'action', text, italic: true, tag: k === 0 ? 'reaction' : undefined, who: k === 0 ? cue.charId : undefined, shot: k === 0 ? e.shot || cue.shot : undefined })), before: 1 });
         continue;
       }
       const n0 = speech ? speech.lines.length : 1;

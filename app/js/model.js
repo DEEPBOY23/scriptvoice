@@ -168,6 +168,7 @@ export function estimateDuration(p, elements = p.elements) {
   for (const e of elements) {
     if (e.pending) continue;
     const words = (e.text || '').trim().split(/\s+/).filter(Boolean).length;
+    if (e.cat === 'action' || e.cat === 'reaction') continue;     // ACT et REACT : jeu des comédiens, pas compté dans la durée
     if (e.type === 'dialogue') s += words / 2.6 + 0.4;
     else if (e.type === 'action') s += Math.max(1, (e.text || '').length / 60) * 1.2;
     else if (e.type === 'paren') {
@@ -465,6 +466,22 @@ export function categorize(p, elId, cat) {
     if (cat === 'reaction') e.cat = 'reaction'; else delete e.cat;
   }
   return JSON.stringify(e) !== before;
+}
+// REACT : donner une réaction à un autre personnage (son prénom au-dessus change ; les autres lignes restent à l'ancien)
+export function setReactor(p, elId, charId) {
+  const els = p.elements, i = els.findIndex(e => e.id === elId), e = els[i];
+  if (!e || e.type !== 'dialogue' || !charId) return false;
+  let c = i - 1; while (['paren', 'dialogue'].includes(els[c]?.type)) c--;
+  const cue = els[c]?.type === 'character' ? els[c] : null;
+  if (cue && cue.charId === charId) return false;
+  let j = c + 1, others = 0; while (['paren', 'dialogue'].includes(els[j]?.type)) { if (j !== i) others++; j++; }
+  if (cue && !others) { cue.charId = charId; cue.ext = ''; delete cue.text; cue.text = ''; return true; }
+  const tail = j - 1 - i;                                  // lignes du même personnage après la réaction
+  els.splice(i, 1);
+  const mine = [el('character', '', { charId }), e];
+  if (cue && i === c + 1) els.splice(c, 0, ...mine);      // en tête du bloc : la réaction passe avant
+  else els.splice(i, 0, ...mine, ...(tail > 0 && cue ? [el('character', '', { charId: cue.charId, ext: cue.ext || '' })] : []));
+  return true;
 }
 // dernier personnage qui a parlé au-dessus (dans la même scène)
 function speakerAbove(p, i) {

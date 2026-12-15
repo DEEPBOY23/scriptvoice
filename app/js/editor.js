@@ -1,6 +1,6 @@
 // Éditeur de scénario par blocs : un champ par élément, mise en forme automatique.
 import { h, icon, toast, setCharColor, modal, confirmBox, onLongPress, actionSheet } from './ui.js';
-import { TYPES, TYPE_LABELS, TYPE_SHORT, el, displayText, findCharacterByName, addCharacter, norm, formatSceneHeading, reassignPart, mergeWithPrevious, splitAt, categorize, pieceAs, toReply, blockOf, neighbours, moveHeadUp, moveTailDown, deleteBlock, duplicateBlock, duplicateScene, deleteScene, scenesOf, reactRoles, shotIssues, nextShot } from './model.js';
+import { TYPES, TYPE_LABELS, TYPE_SHORT, el, displayText, findCharacterByName, addCharacter, norm, formatSceneHeading, reassignPart, mergeWithPrevious, splitAt, categorize, setReactor, pieceAs, toReply, blockOf, neighbours, moveHeadUp, moveTailDown, deleteBlock, duplicateBlock, duplicateScene, deleteScene, scenesOf, reactRoles, shotIssues, nextShot } from './model.js';
 
 const NEXT = { scene: 'action', action: 'action', cam: 'action', character: 'dialogue', paren: 'dialogue', dialogue: 'character', transition: 'scene' };
 const CYCLE = ['action', 'cam', 'character', 'paren', 'dialogue', 'transition', 'scene'];
@@ -157,13 +157,16 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     });
     const role = roles.get(e.id);
     const who = e.type === 'action' && e.cat === 'action' && e.who ? P().characters.find(c => c.id === e.who) : null;
+    const reactor = role === 'mute' ? cueChar(e) : null;
+    const inl = who || reactor;            // prénom posé au début de la ligne, à sa couleur
     const r = h('div.row', { class: `t-${e.type}${e.cat ? ' cat-' + e.cat : ''}${role ? ' react-' + role : ''}${e.type === 'character' && cueMute(e) ? ' cue-mute' : ''}${selected.has(e.id) ? ' picked' : ''}${e.pending ? ' pending' : ''}${flags.length ? ' flagged' : ''}`, 'data-id': e.id },
       h('span.tlabel', { 'aria-hidden': 'true' }, TYPE_SHORT[e.type]),
-      e.cat === 'action' && e.type === 'action' ? h('button.cattag.act-who', { type: 'button', class: 'ct-action', title: 'À qui est cette action ? (toucher pour choisir)', onclick: (ev) => { ev.stopPropagation(); pickActor(e); } }, 'ACT', who ? h('span', {}, ' · ' + who.name.toUpperCase()) : null)
+      e.cat === 'action' && e.type === 'action' ? h('button.cattag.act-who', { type: 'button', class: 'ct-action', title: 'À qui est cette action ? (toucher pour choisir)', onclick: (ev) => { ev.stopPropagation(); pickActor(e); } }, 'ACT')
         : e.cat ? h('span.cattag', { class: 'ct-' + e.cat, title: e.cat === 'action' ? 'Action' : 'Réaction' }, e.cat === 'action' ? 'ACT' : 'REACT') : null,
       (e.shot || carried.get(e.id)) ? h('button.shotno', { type: 'button', class: issues.has(e.id) ? 'warn' : '', title: issues.get(e.id) || 'Numéro de plan (toucher pour changer)', onclick: () => editShot(e) }, `[${e.shot || carried.get(e.id)}]`) : null,
       e.type === 'cam' ? h('span.cam-ico', { 'aria-hidden': 'true' }, icon('video', 15)) : null,
       role === 'tone' ? h('span.tone-p', { 'aria-hidden': 'true' }, '(') : null,
+      inl ? h('button.inl-who', { type: 'button', title: who ? 'Qui fait l\'action ? (toucher pour changer)' : 'Qui réagit ? (toucher pour changer)', onclick: (ev) => { ev.stopPropagation(); who ? pickActor(e) : pickReactor(e); } }, inl.name.toUpperCase()) : null,
       ta,
       role === 'tone' ? h('span.tone-p', { 'aria-hidden': 'true' }, ')') : null,
       e.type === 'dialogue' || e.type === 'action' ? rowBar(e, ta) : null,
@@ -176,6 +179,7 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     if (role === 'tone') { ta.classList.add('tone-f'); fitTone(ta); }
     if (e.type === 'character') { const c = P().characters.find(c => c.id === e.charId); if (c) setCharColor(r, c.color, c.color2); }
     if (who) { setCharColor(r, who.color, who.color2); r.classList.add('spk', 'has-who'); }
+    if (inl) { r.classList.add('has-inl'); ta.style.textIndent = `calc(${inl.name.length}ch + 1.2ch)`; }
     // réplique et indication : couleur de leur personnage (bande à gauche), pour voir qui dit quoi
     if (e.type === 'dialogue' || e.type === 'paren') {
       const els = P().elements; let k = els.indexOf(e) - 1;
@@ -502,14 +506,37 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     };
     draw();
     const ta = h('textarea.inp.sh-ta', { rows: 4, value: text, 'aria-label': 'Texte de la réplique' });
-    const who = b.speaker ? charOf(b.speaker) : null;
+    const isAct = e.type === 'action' && e.cat === 'action', isReact = e.type === 'dialogue' && e.cat === 'reaction';
+    const reactor = isReact ? (() => { const els = p.elements; let c = els.indexOf(e) - 1; while (['paren', 'dialogue'].includes(els[c]?.type)) c--; return els[c]?.type === 'character' ? els[c].charId : null; })() : null;
+    // REACT sans personnage au-dessus : on demande qui réagit
+    const askReactor = () => {
+      if (!p.characters.length) return toast('Ajoutez d\'abord un personnage.');
+      dlg?.querySelector('.modal-actions button')?.click();
+      actionSheet('Qui réagit ?', short(text), p.characters.map(c => ({ label: c.name, icon: 'users', run: () => {
+        const els = P().elements, i = els.findIndex(x => x.id === id), x = els[i]; if (!x) return;
+        els.splice(i, 0, el('character', '', { charId: c.id })); x.type = 'dialogue'; x.cat = 'reaction'; delete x.who; delete x.was;
+        change({ structural: true }); render(); toast(`Réaction de ${c.name}.`);
+      } })));
+    };
+    const who = b.speaker ? charOf(b.speaker) : isAct && e.who ? charOf(e.who) : null;
     const head = h('div.sh-head', {}, who ? (() => { const x = h('span.chip.pchip', {}, h('i.dot'), who.name); setCharColor(x, who.color, who.color2); return x; })() : h('span.chip', {}, e.type === 'action' ? 'Action' : 'Sans personnage'));
     const body = h('div.form.sheet', {},
       head,
       h('div.sh-sec', {}, h('b', {}, 'C\'est…'),
         h('div.seg.small.sh-cat', {}, [[null, 'Une réplique'], ['action', 'Une action'], ['reaction', 'Une réaction']].map(([k, l]) =>
-          h('button', { type: 'button', class: (e.cat || null) === k ? 'on' : '', onclick: () => { if (categorize(P(), id, k)) done(k ? `Classée en ${CAT_LABEL[k].toLowerCase()} (en italique).` : 'Redevenue une réplique.'); else if (k === 'reaction') toast('Aucun personnage au-dessus à qui donner cette réaction.'); } }, l))),
+          h('button', { type: 'button', class: (e.cat || null) === k ? 'on' : '', onclick: () => {
+            // ACT ou REACT : la fenêtre se rouvre tout de suite sur « Qui ? » pour choisir le personnage
+            if (categorize(P(), id, k)) { done(k ? `Classée en ${CAT_LABEL[k].toLowerCase()} : choisissez qui.` : 'Redevenue une réplique.'); if (k) setTimeout(() => openSheet(id), 120); }
+            else if (k === 'reaction') askReactor();
+          } }, l))),
         h('p.small.muted', {}, 'Action : ce qui se passe (indication). Réaction : ce que fait le personnage sans parler. Les deux passent en italique.')),
+      isAct || isReact ? h('div.sh-sec.sh-who', {}, h('b', {}, isAct ? 'Qui fait l\'action ?' : 'Qui réagit ?'),
+        h('div.chips', {}, p.characters.map(c => { const on = (isAct ? e.who : reactor) === c.id; const ch = h('button.chip.pchip', { type: 'button', class: on ? 'on' : '', onclick: () => {
+            if (isAct) { e.who = c.id; done(`Action de ${c.name}.`); }
+            else if (setReactor(P(), id, c.id)) done(`Réaction de ${c.name}.`); else done(`Réaction de ${c.name}.`);
+          } }, h('i.dot'), c.name, on ? ' ✓' : ''); setCharColor(ch, c.color, c.color2); return ch; }),
+          isAct ? h('button.chip', { type: 'button', class: e.who ? '' : 'on', onclick: () => { delete e.who; done('Action sans personnage.'); } }, 'Personne en particulier') : null),
+        h('p.small.muted', {}, isAct ? 'Son prénom s\'affiche au-dessus de l\'action, à sa couleur, et dans la marge du PDF.' : 'Son prénom s\'affiche au-dessus de la réaction : chaque comédien voit qui réagit.')) : null,
       h('div.sh-sec', {}, h('b', {}, 'Couper et déplacer'), wordsBox, acts),
       h('details.sh-sec', {}, h('summary', {}, h('b', {}, 'Réécrire la réplique')), ta,
         h('div.sh-row', {}, h('button.btn.small.primary', { type: 'button', onclick: () => { const v = ta.value.trim(); if (!v) return toast('Texte vide : utilisez « Effacer la réplique ».'); e.text = v; done('Réplique réécrite.'); } }, 'Enregistrer le texte'))),
@@ -565,6 +592,14 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     change({ structural: true }); render();
     const msg = shotIssues(p.elements).get(e.id);
     if (msg) toast(msg + ' Rien n\'est renuméroté : à toi de voir.', { ms: 5000 });
+  }
+  // personnage du prénom au-dessus d'une réplique
+  function cueChar(e) { const els = P().elements; let k = els.indexOf(e) - 1; while (['paren', 'dialogue'].includes(els[k]?.type)) k--; return els[k]?.type === 'character' ? P().characters.find(c => c.id === els[k].charId) : null; }
+  // REACT : choisir qui réagit
+  function pickReactor(e) {
+    const p = P(), cur = cueChar(e);
+    const t = String(e.text || '').replace(/\s+/g, ' ').trim();
+    actionSheet('Qui réagit ?', t.length > 60 ? t.slice(0, 58) + '…' : t, p.characters.map(c => ({ label: c.name + (cur?.id === c.id ? ' ✓' : ''), icon: 'users', run: () => { if (setReactor(P(), e.id, c.id)) { change({ structural: true }); render(); } toast(`Réaction de ${c.name}.`); } })));
   }
   // ACT : choisir le personnage qui fait l'action
   function pickActor(e) {
