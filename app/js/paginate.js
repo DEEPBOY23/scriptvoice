@@ -1,6 +1,6 @@
 // Mise en page « scénario de cinéma » : police monospace 12 pt => 10 caractères/pouce, 6 lignes/pouce.
 // Pur JS, sans DOM : sert au PDF et au compte de pages.
-import { displayText, printableElements } from './model.js';
+import { displayText, printableElements, reactRoles, forVersion } from './model.js';
 
 export const PAPER = {
   Letter: { w: 8.5, h: 11, lines: 54 },     // marges : haut 1", bas 1"
@@ -38,7 +38,7 @@ export function geometry(paper = 'A4', layout = {}) {
     : { scene: cols, action: cols, character: col(33), paren: col(25), dialogue: col(35), transition: col(25) };
   return { ...pp, ...m, line, cw, lines, X, W, right: pp.w - m.right, size: L.size, L };
 }
-const SPACE_BEFORE = { scene: 1, action: 1, character: 1, transition: 1, paren: 0, dialogue: 0 };
+const SPACE_BEFORE = { scene: 1, action: 1, cam: 1, character: 1, transition: 1, paren: 0, dialogue: 0 };
 const SUITE = '(SUITE)';
 
 // Espaces insécables de la typographie française pour éviter « ? » seul en début de ligne.
@@ -70,37 +70,53 @@ const endsSentence = l => /[.!?…»)]["»]?\s*$/.test(l.trim());
 // Construit des unités insécables (ou sécables selon les règles) à partir des éléments.
 function buildUnits(p, elements, opts) {
   const units = [];
-  let speech = null;
+  let speech = null, cue = null;     // cue : le prénom, imprimé seulement si une vraie réplique suit
   let sceneNo = 0;
+  const roles = reactRoles(elements);
   for (const e of elements) {
     const t = displayText(p, e);
     if (e.type === 'character') {
-      speech = { kind: 'speech', charId: e.charId, name: t.replace(/\s*\(.*\)$/, ''), lines: [{ type: 'character', text: t, charId: e.charId }], before: 1 };
-      units.push(speech);
+      cue = { type: 'character', text: t, charId: e.charId, ...(e.shot ? { shot: e.shot } : {}) }; speech = null;
       continue;
     }
-    if ((e.type === 'dialogue' || e.type === 'paren') && speech) {
-      wrap(t, opts.G.W[e.type]).forEach((l, k) => speech.lines.push({ type: e.type, text: l, italic: !!e.cat, tag: k === 0 ? e.cat : undefined }));
+    if ((e.type === 'dialogue' || e.type === 'paren') && cue) {
+      const role = roles.get(e.id);
+      if (role === 'mute') {          // réaction muette : comme une action, à sa place
+        speech = null;
+        units.push({ kind: 'action', lines: wrap(t, opts.G.W.action).map((text, k) => ({ type: 'action', text, italic: true, tag: k === 0 ? 'reaction' : undefined, shot: k === 0 ? e.shot || cue.shot : undefined })), before: 1 });
+        continue;
+      }
+      const n0 = speech ? speech.lines.length : 1;
+      if (!speech) { speech = { kind: 'speech', charId: cue.charId, name: cue.text.replace(/\s*\(.*\)$/, ''), lines: [{ ...cue }], before: 1 }; units.push(speech); }
+      if (role === 'tone') wrap(`(${t})`, opts.G.W.paren).forEach((l, k) => speech.lines.push({ type: 'paren', text: l, tone: true, tag: k === 0 ? 'reaction' : undefined }));
+      else wrap(t, opts.G.W[e.type]).forEach((l, k) => speech.lines.push({ type: e.type, text: l, italic: !!e.cat, tag: k === 0 ? e.cat : undefined }));
+      if (e.shot && speech.lines[n0]) speech.lines[n0].shot = e.shot;
       continue;
     }
-    speech = null;
+    if (e.type === 'cam') {          // ligne technique : « CAM — … », en couleur
+      speech = null; cue = null;
+      units.push({ kind: 'cam', lines: wrap('CAM — ' + t, opts.G.W.action).map((text, k) => ({ type: 'cam', text, bold: true, shot: k === 0 ? e.shot : undefined })), before: 1 });
+      continue;
+    }
+    speech = null; cue = null;
     if (e.type === 'dialogue' || e.type === 'paren') {     // orphelin : traité comme action
-      units.push({ kind: 'action', lines: wrap(t, opts.G.W.action).map((text, k) => ({ type: 'action', text, italic: !!e.cat, tag: k === 0 ? e.cat : undefined })), before: 1 });
+      units.push({ kind: 'action', lines: wrap(t, opts.G.W.action).map((text, k) => ({ type: 'action', text, italic: !!e.cat, tag: k === 0 ? e.cat : undefined, shot: k === 0 ? e.shot : undefined })), before: 1 });
       continue;
     }
     const type = ['scene', 'action', 'transition'].includes(e.type) ? e.type : 'action';
     const u = { kind: type, lines: wrap(t, opts.G.W[type]).map(text => ({ type, text, bold: type === 'scene' && opts.boldHeadings, italic: !!e.cat, tag: undefined })), before: SPACE_BEFORE[type] };
     if (e.cat && u.lines[0]) u.lines[0].tag = e.cat;
+    if (e.shot && u.lines[0]) u.lines[0].shot = e.shot;
     if (type === 'scene') { sceneNo++; u.sceneNo = opts.sceneNoOf?.[e.id] || sceneNo; u.id = e.id; u.lines[0].sceneNo = opts.sceneNumbers ? u.sceneNo : null; }
     units.push(u);
   }
   return units;
 }
 
-export function paginate(p, { elements = p.elements, paper = 'A4', sceneNumbers = false, boldHeadings = true, firstPageNumber = 1, layout = {}, sceneNoOf = null } = {}) {
+export function paginate(p, { elements = p.elements, paper = 'A4', sceneNumbers = false, boldHeadings = true, firstPageNumber = 1, layout = {}, sceneNoOf = null, version = 'tech' } = {}) {
   const G = geometry(paper, layout), L = G.L, breaks = new Set(L.breaks || []);
   const max = G.lines;
-  const units = buildUnits(p, printableElements(elements), { sceneNumbers, boldHeadings, G, sceneNoOf });
+  const units = buildUnits(p, forVersion(printableElements(elements), version), { sceneNumbers, boldHeadings, G, sceneNoOf });
   const pages = [];
   let page = null;
   const newPage = () => { page = { lines: [] }; pages.push(page); };

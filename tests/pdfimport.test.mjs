@@ -95,3 +95,102 @@ test('PDF sans copie, tout en majuscules, noms en couleur : actions ACT gardées
   const want = Object.fromEntries(src.characters.map(c => [c.name, c.color]));
   assert.deepEqual(col, want);
 });
+
+test('REACT : ton « (sèche) » sous le prénom, réaction muette comme une action, prénom seul caché', async () => {
+  const { paginate } = await import('../app/js/paginate.js');
+  const { el, addCharacter, newProject, reactRoles } = await import('../app/js/model.js');
+  const fonts = { regular: font('CourierPrime-Regular.ttf'), bold: font('CourierPrime-Bold.ttf'), italic: font('CourierPrime-Italic.ttf') };
+  const p = newProject({ title: 'Test' });
+  const A = addCharacter(p, 'Amandine'), F = addCharacter(p, 'Flore');
+  p.elements.push(el('scene', 'INT. SALON — NUIT'),
+    el('character', '', { charId: F.id }), el('dialogue', 'Encore ?'),
+    el('character', '', { charId: A.id }), el('dialogue', 'sèche', { cat: 'reaction' }), el('dialogue', 'Mon amour, non.'),
+    el('action', 'Amandine jette son téléphone dans les coussins.', { cat: 'action' }),
+    el('character', '', { charId: F.id }), el('dialogue', 'Flore se fige.', { cat: 'reaction' }),
+    el('character', '', { charId: A.id, ext: 'OFF' }), el('dialogue', 'Tu dis rien ?'));
+  const roles = reactRoles(p.elements);
+  assert.deepEqual([...roles.values()], ['tone', 'mute']);
+  const lines = paginate(p, {}).pages.flatMap(pg => pg.lines).filter(l => l.type !== 'blank');
+  assert.deepEqual(lines.map(l => `${l.type}:${l.text}`), [
+    'scene:INT. SALON — NUIT', 'character:FLORE', 'dialogue:Encore ?', 'character:AMANDINE', 'paren:(sèche)', 'dialogue:Mon amour, non.',
+    'action:Amandine jette son téléphone dans les coussins.', 'action:Flore se fige.', 'character:AMANDINE (OFF)', 'dialogue:Tu dis rien ?']);
+  // relu depuis le PDF (sans la copie cachée) : tout revient, ton et réaction muette compris
+  for (const tags of [true, false]) {
+    const back = layoutToProject(await readPdf(buildPDF(jsPDF, fonts, p, { titlePage: false, tags }).output('arraybuffer')));
+    const got = sig(back);
+    assert.equal(got[4], 'dialogue/reaction:sèche', 'tags=' + tags);
+    assert.equal(got[5], 'dialogue:Mon amour, non.');
+    if (tags) assert.deepEqual(got, sig(p));
+  }
+});
+
+test('coller un script : ACT, REACT, *action*, ton après la réplique, (OFF) gardé', async () => {
+  const { parseScript } = await import('../app/js/scriptparse.js');
+  const txt = `INT. SALON — NUIT
+
+FLORE
+Encore ?
+
+AMANDINE
+Mon amour, non.
+(sèche)
+
+*Amandine jette son téléphone dans les coussins.*
+
+REACT : Flore se fige.
+
+ACT : Le téléphone sonne.
+
+AMANDINE (OFF)
+Tu dis rien ?`;
+  const out = parseScript(txt).elements.map(e => `${e.type}${e.cat ? '/' + e.cat : ''}:${e.type === 'character' ? e.name + (e.ext ? ' ' + e.ext : '') : e.text}`);
+  assert.deepEqual(out, ['scene:INT. SALON — NUIT', 'character:FLORE', 'dialogue:Encore ?', 'character:AMANDINE', 'paren:sèche', 'dialogue:Mon amour, non.',
+    'action/action:Amandine jette son téléphone dans les coussins.', 'character:FLORE', 'dialogue/reaction:Flore se fige.', 'action/action:Le téléphone sonne.',
+    'character:AMANDINE OFF', 'dialogue:Tu dis rien ?']);
+});
+
+function camProject() {
+  return import('../app/js/model.js').then(({ el, addCharacter, newProject }) => {
+    const p = newProject({ title: 'Pub' });
+    const A = addCharacter(p, 'Amandine');
+    p.elements.push(el('scene', 'INT. CUISINE — JOUR'),
+      el('cam', 'Probe sur le verre, le vin qui tangue. Puis slider avant lent.', { shot: '7' }),
+      el('action', 'Amandine pose le verre.', { cat: 'action' }),
+      el('character', '', { charId: A.id, shot: '8' }), el('dialogue', 'sèche', { cat: 'reaction' }), el('dialogue', 'Pas ce soir.'),
+      el('cam', 'Packshot. Carton de fin.', { shot: '14 bis' }));
+    return p;
+  });
+}
+
+test('Cam : version technique et version comédiens du même texte, n° de plan jamais perdus', async () => {
+  const { paginate } = await import('../app/js/paginate.js');
+  const { forVersion, shotIssues, nextShot } = await import('../app/js/model.js');
+  const p = await camProject();
+  const tech = paginate(p, {}).pages.flatMap(pg => pg.lines).filter(l => l.type !== 'blank');
+  assert.equal(tech.filter(l => l.type === 'cam').length >= 2, true);
+  assert.equal(tech.find(l => l.type === 'cam').shot, '7');
+  const act = paginate(p, { version: 'actors' }).pages.flatMap(pg => pg.lines).filter(l => l.type !== 'blank');
+  assert.equal(act.some(l => l.type === 'cam'), false);
+  assert.deepEqual(act.filter(l => l.shot).map(l => `${l.shot}:${l.text}`), ['7:Amandine pose le verre.', '8:AMANDINE']);   // [14 bis] : plus rien après
+  assert.equal(forVersion(p.elements, 'actors').length, p.elements.length - 2);
+  assert.equal(nextShot(p.elements), '15');
+  p.elements.push({ id: 'z', type: 'action', text: 'x', shot: '7' });
+  assert.match(shotIssues(p.elements).get('z'), /existe déjà/);
+});
+
+test('Cam : PDF technique relu avec ses lignes Cam et ses n° de plan ; texte copié recollé à l\'identique', async () => {
+  const { toScriptText } = await import('../app/js/fountain.js');
+  const { parseScript } = await import('../app/js/scriptparse.js');
+  const fonts = { regular: font('CourierPrime-Regular.ttf'), bold: font('CourierPrime-Bold.ttf'), italic: font('CourierPrime-Italic.ttf') };
+  const p = await camProject();
+  const back = layoutToProject(await readPdf(buildPDF(jsPDF, fonts, p, { titlePage: false, tags: true }).output('arraybuffer')));
+  const shots = (q) => q.elements.map(e => `${e.type}${e.shot ? '[' + e.shot + ']' : ''}`);
+  assert.deepEqual(shots(back), shots(p));
+  assert.deepEqual(sig(back), sig(p));
+  const txt = toScriptText(p, 'tech');
+  assert.match(txt, /^\[7\] CAM — Probe/m);
+  const re = parseScript(txt).elements;
+  assert.deepEqual(re.map(e => `${e.type}${e.cat ? '/' + e.cat : ''}${e.shot ? '[' + e.shot + ']' : ''}`),
+    ['scene', 'cam[7]', 'action/action', 'character[8]', 'paren', 'dialogue', 'cam[14 bis]']);
+  assert.doesNotMatch(toScriptText(p, 'actors'), /CAM —/);
+});

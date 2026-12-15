@@ -1,12 +1,12 @@
 // Éditeur de scénario par blocs : un champ par élément, mise en forme automatique.
 import { h, icon, toast, setCharColor, modal, confirmBox, onLongPress, actionSheet } from './ui.js';
-import { TYPES, TYPE_LABELS, TYPE_SHORT, el, displayText, findCharacterByName, addCharacter, norm, formatSceneHeading, reassignPart, mergeWithPrevious, splitAt, categorize, pieceAs, toReply, blockOf, neighbours, moveHeadUp, moveTailDown, deleteBlock, duplicateBlock, duplicateScene, deleteScene, scenesOf } from './model.js';
+import { TYPES, TYPE_LABELS, TYPE_SHORT, el, displayText, findCharacterByName, addCharacter, norm, formatSceneHeading, reassignPart, mergeWithPrevious, splitAt, categorize, pieceAs, toReply, blockOf, neighbours, moveHeadUp, moveTailDown, deleteBlock, duplicateBlock, duplicateScene, deleteScene, scenesOf, reactRoles, shotIssues, nextShot } from './model.js';
 
-const NEXT = { scene: 'action', action: 'action', character: 'dialogue', paren: 'dialogue', dialogue: 'character', transition: 'scene' };
-const CYCLE = ['action', 'character', 'paren', 'dialogue', 'transition', 'scene'];
-const PLACEHOLDER = { scene: 'INT. LIEU — JOUR', action: 'Action…', character: 'PERSONNAGE', paren: '(indication)', dialogue: 'Réplique…', transition: 'COUPE FRANCHE :' };
+const NEXT = { scene: 'action', action: 'action', cam: 'action', character: 'dialogue', paren: 'dialogue', dialogue: 'character', transition: 'scene' };
+const CYCLE = ['action', 'cam', 'character', 'paren', 'dialogue', 'transition', 'scene'];
+const PLACEHOLDER = { scene: 'INT. LIEU — JOUR', action: 'Action…', cam: 'Plan serré, slider avant lent…', character: 'PERSONNAGE', paren: '(indication)', dialogue: 'Réplique…', transition: 'COUPE FRANCHE :' };
 
-export function createEditor({ getProject, change, onFlag, onFocusType, onPasteScript, signature }) {
+export function createEditor({ getProject, change, onFlag, onFocusType, onPasteScript, signature, version = () => 'tech' }) {
   const root = h('div.script', { role: 'textbox', 'aria-label': 'Scénario', 'aria-multiline': 'true' });
   let focusedId = null;
   let ac = null; // autocomplétion
@@ -146,7 +146,7 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     ta.value = fieldValue(e);
     ta.addEventListener('focus', () => { focusedId = e.id; const y0 = r.getBoundingClientRect().top; root.querySelectorAll('.row.focus').forEach(x => x.classList.remove('focus')); r.classList.add('focus'); const dy = r.getBoundingClientRect().top - y0; if (Math.abs(dy) > 1) window.scrollBy(0, dy); updateBar(e, ta); onFocusType?.(e.type); if (e.type === 'character' && e.charId) showAc(e, ta, true); });
     ta.addEventListener('blur', () => { setTimeout(() => { if (document.activeElement !== ta) { commitField(e, ta); if (ac?.e === e) closeAc(); } }, 120); });
-    ta.addEventListener('input', () => onInput(e, ta));
+    ta.addEventListener('input', () => { onInput(e, ta); if (ta.classList.contains('tone-f')) fitTone(ta); });
     ta.addEventListener('keydown', (ev) => onKey(ev, e, ta));
     // coller un script de plusieurs lignes : personnages et scènes reconnus
     ta.addEventListener('paste', (ev) => {
@@ -155,16 +155,22 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
       commitField(e, ta);
       if (onPasteScript(e, t)) ev.preventDefault();
     });
-    const r = h('div.row', { class: `t-${e.type}${e.cat ? ' cat-' + e.cat : ''}${selected.has(e.id) ? ' picked' : ''}${e.pending ? ' pending' : ''}${flags.length ? ' flagged' : ''}`, 'data-id': e.id },
+    const role = roles.get(e.id);
+    const r = h('div.row', { class: `t-${e.type}${e.cat ? ' cat-' + e.cat : ''}${role ? ' react-' + role : ''}${e.type === 'character' && cueMute(e) ? ' cue-mute' : ''}${selected.has(e.id) ? ' picked' : ''}${e.pending ? ' pending' : ''}${flags.length ? ' flagged' : ''}`, 'data-id': e.id },
       h('span.tlabel', { 'aria-hidden': 'true' }, TYPE_SHORT[e.type]),
       e.cat ? h('span.cattag', { class: 'ct-' + e.cat, title: e.cat === 'action' ? 'Action' : 'Réaction' }, e.cat === 'action' ? 'ACT' : 'REACT') : null,
+      (e.shot || carried.get(e.id)) ? h('button.shotno', { type: 'button', class: issues.has(e.id) ? 'warn' : '', title: issues.get(e.id) || 'Numéro de plan (toucher pour changer)', onclick: () => editShot(e) }, `[${e.shot || carried.get(e.id)}]`) : null,
+      e.type === 'cam' ? h('span.cam-ico', { 'aria-hidden': 'true' }, icon('video', 15)) : null,
+      role === 'tone' ? h('span.tone-p', { 'aria-hidden': 'true' }, '(') : null,
       ta,
+      role === 'tone' ? h('span.tone-p', { 'aria-hidden': 'true' }, ')') : null,
       e.type === 'dialogue' || e.type === 'action' ? rowBar(e, ta) : null,
       flags.length ? h('button.flagbtn', { title: flags.map(f => f.msg).join('\n'), 'aria-label': 'Passage à vérifier', onclick: () => onFlag?.(e.id) }, icon('flag', 14)) : null,
       e.pending ? h('span.pendacts', {},
         h('button.mini.ok', { title: 'Accepter la suggestion', 'aria-label': 'Accepter', onclick: () => { e.pending = false; (e.flags || []).forEach(f => f.resolved = true); change({ structural: true }); render(); } }, icon('check', 14)),
         h('button.mini.no', { title: 'Refuser la suggestion', 'aria-label': 'Refuser', onclick: () => removeEl(e.id, false) }, icon('x', 14))) : null,
     );
+    if (role === 'tone') { ta.classList.add('tone-f'); fitTone(ta); }
     if (e.type === 'character') { const c = P().characters.find(c => c.id === e.charId); if (c) setCharColor(r, c.color, c.color2); }
     // réplique et indication : couleur de leur personnage (bande à gauche), pour voir qui dit quoi
     if (e.type === 'dialogue' || e.type === 'paren') {
@@ -176,12 +182,22 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     return r;
   }
 
+  let roles = new Map(), issues = new Map(), carried = new Map(), actors = false;
+  const fitTone = (ta) => { ta.style.width = `calc(${Math.max(3, (ta.value || '').length)}ch + 1px)`; };
+  // prénom suivi seulement de réactions muettes : affiché en retrait (il n'est pas imprimé dans le PDF)
+  const cueMute = (e) => { const els = P().elements; let k = els.indexOf(e) + 1, n = 0; while (['dialogue', 'paren'].includes(els[k]?.type)) { if (roles.get(els[k].id) !== 'mute') return false; n++; k++; } return n > 0; };
   function render() {
     const p = P();
     const keepFocus = focusedId && document.activeElement?.closest?.('.script') === root ? { id: focusedId, pos: document.activeElement.selectionStart } : null;
     // on garde la position de lecture : la page ne doit pas sauter quand le script est redessiné
     const y = window.scrollY;
     root.style.minHeight = root.offsetHeight + 'px';
+    roles = reactRoles(p.elements);
+    issues = shotIssues(p.elements);
+    actors = version() === 'actors';
+    carried = new Map();
+    if (actors) { let c = null; for (const x of p.elements) { if (x.type === 'cam') { if (x.shot && !c) c = x.shot; continue; } if (c && !x.shot && x.type !== 'scene') { carried.set(x.id, c); c = null; } else if (x.shot) c = null; } }
+    root.classList.toggle('v-actors', actors);
     root.replaceChildren(...p.elements.map(row));
     if (!p.elements.length) root.append(h('div.empty-script', {}, h('p', {}, 'Page blanche.'), h('p.muted', {}, 'Tapez pour écrire, ou collez un script : les personnages sont reconnus en couleur.'),
       h('button.btn.primary', { onclick: () => { p.elements.push(el('scene', '')); change({ structural: true }); render(); focus(p.elements[0].id); } }, 'Commencer par une scène')));
@@ -275,7 +291,7 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
       if (ev.key === 'Enter' || ev.key === 'Tab') { ev.preventDefault(); pickAc(ac.sel); return; }
       if (ev.key === 'Escape') { closeAc(); return; }
     }
-    if (mod && /^[1-6]$/.test(ev.key)) { ev.preventDefault(); setType(e.id, ['scene', 'action', 'character', 'paren', 'dialogue', 'transition'][+ev.key - 1]); return; }
+    if (mod && /^[1-7]$/.test(ev.key)) { ev.preventDefault(); setType(e.id, ['scene', 'action', 'cam', 'character', 'paren', 'dialogue', 'transition'][+ev.key - 1]); return; }
     if (ev.key === 'Tab') {
       ev.preventDefault();
       const i = CYCLE.indexOf(e.type);
@@ -535,6 +551,17 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
   root.addEventListener('click', onPick, true);
 
   // --- Appui long sur une ligne (pas celle qu'on est en train d'écrire) : dupliquer / supprimer
+  // numéro de plan : tapé par l'auteur, jamais recalculé ; l'appli propose le suivant
+  function editShot(e) {
+    const p = P();
+    const v = window.prompt('Numéro de plan (ex. 7, 14 bis). Laisser vide pour l\'enlever.', e.shot || nextShot(p.elements));
+    if (v == null) return;
+    const t = v.replace(/^\[|\]$/g, '').trim();
+    if (t) e.shot = t; else delete e.shot;
+    change({ structural: true }); render();
+    const msg = shotIssues(p.elements).get(e.id);
+    if (msg) toast(msg + ' Rien n\'est renuméroté : à toi de voir.', { ms: 5000 });
+  }
   function quickMenu(id) {
     const p = P(), els = p.elements;
     let e = els.find(x => x.id === id); if (!e) return;
@@ -552,6 +579,7 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
         } },
       ]);
     }
+    const orig = e;
     if (['character', 'paren'].includes(e.type)) { let j = els.indexOf(e); while (['character', 'paren'].includes(els[j]?.type)) j++; if (els[j]?.type === 'dialogue') e = els[j]; }
     const b = blockOf(p, e.id);
     const who = b?.speaker ? p.characters.find(c => c.id === b.speaker) : null;
@@ -560,6 +588,8 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     actionSheet(title, short(displayText(p, e)), [
       { label: 'Dupliquer ' + kind, icon: 'plus', run: () => { const nid = duplicateBlock(P(), e.id); if (nid) after('Copie ajoutée juste en dessous.', nid); } },
       { label: 'Copier le texte', icon: 'file', run: async () => { try { await navigator.clipboard.writeText(e.text || ''); toast('Texte copié.'); } catch { toast('Copie impossible ici.', { kind: 'err' }); } } },
+      { label: orig.shot ? `Numéro de plan [${orig.shot}]…` : 'Numéro de plan…', icon: 'hash', run: () => editShot(orig) },
+      orig.type !== 'cam' && ['action', 'dialogue'].includes(orig.type) && !orig.cat ? { label: 'En faire une ligne Cam', icon: 'video', run: () => { setType(orig.id, 'cam'); } } : null,
       ['dialogue', 'action'].includes(e.type) ? { label: 'Plus d\'options…', icon: 'dots', run: () => openSheet(e.id) } : null,
       { label: 'Supprimer ' + kind, icon: 'trash', danger: true, run: () => { if (deleteBlock(P(), e.id)) after(({ dialogue: 'Réplique supprimée', action: 'Action supprimée', transition: 'Transition supprimée' }[e.type] || 'Ligne supprimée') + '. Annulable avec la flèche ↶.'); } },
     ]);

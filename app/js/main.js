@@ -1,10 +1,10 @@
 // SCRIPTVOICE — application (PWA, local-first, sans compte).
 import { h, icon, btn, toast, modal, confirmBox, fmtTime, fmtDate, download, slug, setCharColor, onLongPress, actionSheet } from './ui.js';
 import { store, prefs } from './store.js';
-import { newProject, addCharacter, renameCharacter, el, displayText, scenesOf, moveScene, estimateDuration, fmtDuration, uid, norm, TYPE_SHORT, defaultSettings, findCharacterByName, CHAR_COLORS, COLOR_PRESETS, GRADIENTS, insertTake, duplicateScene, deleteScene, formatSceneHeading as formatSceneHeadingSafe } from './model.js';
+import { newProject, addCharacter, renameCharacter, el, displayText, scenesOf, moveScene, estimateDuration, fmtDuration, uid, norm, TYPE_SHORT, defaultSettings, findCharacterByName, CHAR_COLORS, COLOR_PRESETS, GRADIENTS, insertTake, duplicateScene, deleteScene, forVersion, formatSceneHeading as formatSceneHeadingSafe } from './model.js';
 import { createEditor } from './editor.js';
 import { createReview, reviewItems } from './review.js';
-import { toFountain, fromFountain } from './fountain.js';
+import { toFountain, fromFountain, toScriptText } from './fountain.js';
 import { paginate } from './paginate.js';
 import { openPaste } from './pastegame.js';
 import { parseScript, materialize } from './scriptparse.js';
@@ -22,7 +22,7 @@ let fontsB64 = null;
 
 // ---------------------------------------------------------------------------
 // Thème
-function applyNameColors() { document.body.classList.toggle('names-color', prefs.get('colorNames', true)); document.body.classList.toggle('lines-color', prefs.get('colorLines', true)); }
+function applyNameColors() { document.documentElement.style.setProperty('--cam', prefs.get('camColor', '#0f8b8d')); document.body.classList.toggle('names-color', prefs.get('colorNames', true)); document.body.classList.toggle('lines-color', prefs.get('colorLines', true)); }
 function applyTheme() {
   const t = prefs.get('theme', 'auto');
   if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
@@ -263,7 +263,7 @@ async function openProject(id, tab) {
     p.settings = { ...defaultSettings(), ...(p.settings || {}), commands: { ...defaultSettings().commands, ...(p.settings?.commands || {}) } };
     P = p;
     hist = { undo: [], redo: [], last: snap() };
-    editor = createEditor({ getProject: () => P, signature: () => prefs.get('signEnd', true) ? (prefs.get('author', '') || P.author || '') : '', change, onPasteScript: pasteIntoEditor, onFlag: (id) => review.open(id), onFocusType: markType });
+    editor = createEditor({ getProject: () => P, version: () => prefs.get('scriptVersion', 'tech'), signature: () => prefs.get('signEnd', true) ? (prefs.get('author', '') || P.author || '') : '', change, onPasteScript: pasteIntoEditor, onFlag: (id) => review.open(id), onFocusType: markType });
     review = createReview({ getProject: () => P, change: (o) => { change(o); editor.render(); refreshSide(); }, onClose: () => refreshSide(), onGoTo: (eid) => highlightRow(eid) });
   }
   curTab = TABS.some(t => t.id === tab) ? tab : 'write';
@@ -296,7 +296,7 @@ function renderTab() {
 // Onglet Écrire
 let readMode = false;   // false | true (lecture acteurs) | 'source' (texte d'origine)
 function renderWrite(c) {
-  const types = ['scene', 'action', 'character', 'paren', 'dialogue', 'transition'];
+  const types = ['scene', 'action', 'cam', 'character', 'paren', 'dialogue', 'transition'];
   const keep = (ev) => ev.preventDefault();          // garde le clavier ouvert sur mobile
   const toolbar = h('div.toolbar', { role: 'toolbar', 'aria-label': 'Type d\'élément' },
     h('div.types', {}, types.map((t, i) => h('button.tchip', { 'data-type': t, onmousedown: keep, onclick: () => editor.setType(t), title: `${t} (⌘${i + 1})` }, TYPE_SHORT[t]))),
@@ -311,6 +311,9 @@ function renderWrite(c) {
       h('button', { class: readMode ? '' : 'on', onclick: () => { readMode = false; renderTab(); } }, 'Scénario'),
       h('button', { class: readMode === true ? 'on' : '', onclick: () => { readMode = true; renderTab(); } }, 'Lecture acteurs'),
       P.sources?.length ? h('button', { class: readMode === 'source' ? 'on' : '', onclick: () => { readMode = 'source'; renderTab(); } }, 'Texte d\'origine') : null),
+    h('div.seg.small.verseg', { role: 'tablist', title: 'Version technique (tout) ou version comédiens (sans les lignes Cam)' },
+      h('button', { class: prefs.get('scriptVersion', 'tech') === 'tech' ? 'on' : '', onclick: () => { prefs.set('scriptVersion', 'tech'); renderTab(); } }, icon('video', 14), h('span', {}, 'Technique')),
+      h('button', { class: prefs.get('scriptVersion', 'tech') === 'actors' ? 'on' : '', onclick: () => { prefs.set('scriptVersion', 'actors'); renderTab(); } }, icon('users', 14), h('span', {}, 'Comédiens'))),
     readMode ? null : h('button.btn.small.selbtn', { class: editor.selecting ? 'on' : '', title: 'Choisir des répliques pour les classer en action ou en réaction', onclick: (ev) => { editor.selectMode(!editor.selecting); ev.currentTarget.classList.toggle('on', editor.selecting); } }, icon('check', 14), h('span', {}, 'Sélectionner')),
     h('label.check.small.colorlines', { title: 'Chaque réplique dans la couleur de son personnage' }, h('input', { type: 'checkbox', checked: prefs.get('colorLines', true), onchange: (e) => { prefs.set('colorLines', e.target.checked); applyNameColors(); } }), h('span', {}, 'Répliques en couleur')),
     flagged ? h('button.btn.warn', { onclick: () => review.open() }, icon('flag', 16), h('span', {}, `${flagged} à vérifier`)) : null,
@@ -367,13 +370,13 @@ function actorView() {
     h('option', { value: '' }, 'Surligner un rôle…'), P.characters.map(c => h('option', { value: c.id, selected: hlChar === c.id }, c.name)));
   let cur = null;
   const body = h('div.actor');
-  for (const e of P.elements) {
+  for (const e of forVersion(P.elements, prefs.get('scriptVersion', 'tech'))) {
     if (e.pending) continue;
     const t = displayText(P, e);
     if (!t) continue;
     if (e.type === 'character') cur = e.charId;
     else if (!['paren', 'dialogue'].includes(e.type)) cur = null;
-    const node = h('div.ar', { 'data-id': e.id, class: `a-${e.type}${e.cat ? ' cat-' + e.cat : ''}${cur && cur === hlChar && ['character', 'paren', 'dialogue'].includes(e.type) ? ' mine' : ''}` }, e.cat ? h('span.cattag', { class: 'ct-' + e.cat }, e.cat === 'action' ? 'ACT' : 'REACT') : null, t);
+    const node = h('div.ar', { 'data-id': e.id, class: `a-${e.type}${e.cat ? ' cat-' + e.cat : ''}${cur && cur === hlChar && ['character', 'paren', 'dialogue'].includes(e.type) ? ' mine' : ''}` }, e.shot ? h('span.ar-shot', {}, `[${e.shot}]`) : null, e.type === 'cam' ? h('span.cam-ico', {}, icon('video', 14)) : null, e.cat ? h('span.cattag', { class: 'ct-' + e.cat }, e.cat === 'action' ? 'ACT' : 'REACT') : null, t);
     if (e.type === 'character') { const cc = P.characters.find(c => c.id === e.charId); setCharColor(node, cc?.color, cc?.color2); }
     body.append(node);
   }
@@ -724,6 +727,7 @@ function renderChars(c) {
     h('fieldset.fld-l', {}, h('legend', {}, 'Les prénoms de ce projet sont…'),
       h('div.seg.small', {}, ['provisoire', 'définitif'].map(k => h('button', { class: P.nameKind === k ? 'on' : '', onclick: () => { P.nameKind = k; change({}); renderTab(); } }, k === 'provisoire' ? 'Provisoires' : 'Définitifs')))),
     h('label.check', {}, h('input', { type: 'checkbox', checked: prefs.get('colorNames', true), onchange: (e) => { prefs.set('colorNames', e.target.checked); applyNameColors(); } }), h('span', {}, 'Afficher les noms en couleur à l\'écran')),
+    h('label.check', {}, h('input', { type: 'color', value: prefs.get('camColor', '#0f8b8d'), onchange: (e) => { prefs.set('camColor', e.target.value); applyNameColors(); } }), h('span', {}, 'Couleur des lignes Cam (caméra), à l\'écran et dans le PDF')),
     h('p.muted.small', {}, 'Chaque personnage a un identifiant indépendant de son nom : renommer met à jour tout le scénario, et l\'ancien prénom reste reconnu à l\'oral.'),
     list, add));
 }
@@ -820,11 +824,11 @@ function renderExport(c) {
   const L = (P.settings.layout ||= {});
   L.title ||= {};
   const T = L.title;
-  const o = { paper: P.settings.paperSize || 'A4', titlePage: L.titlePage ?? true, includeNotes: false, sceneNumbers: L.sceneNumbers ?? false, colorNames: prefs.get('exportColor', false), tintLines: prefs.get('exportTint', false) };
+  const o = { paper: P.settings.paperSize || 'A4', titlePage: L.titlePage ?? true, includeNotes: false, sceneNumbers: L.sceneNumbers ?? false, colorNames: prefs.get('exportColor', false), tintLines: prefs.get('exportTint', false), version: prefs.get('scriptVersion', 'tech'), camColor: prefs.get('camColor', '#0f8b8d') };
   if (!P.author && prefs.get('author', '')) P.author = prefs.get('author', '');
   const today = () => 'Le ' + new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
   // concept et signature : réglages gardés pour tous les épisodes (préférences de l'appareil)
-  const opts = () => ({ ...o, sceneId: null, layout: { ...L, title: { ...T, concept: T.concept ?? prefs.get('concept', '') },
+  const opts = () => ({ ...o, tags: !!L.tags, sceneId: null, layout: { ...L, title: { ...T, concept: T.concept ?? prefs.get('concept', '') },
     signature: { on: prefs.get('signEnd', true), name: prefs.get('author', '') || P.author || '', date: prefs.get('signDate', false) ? today() : '' } } });
   const save = () => { change({}); upd(); };
   const info = h('p.muted.small');
@@ -842,7 +846,7 @@ function renderExport(c) {
     info.replaceChildren(`${doc.pages.length} page${doc.pages.length > 1 ? 's' : ''} · Courier Prime ${L.size || 12} pt`, pend ? h('span.warn', {}, ` · ${pend} passage(s) non vérifié(s) : les suggestions non validées sont exclues.`) : '');
   }, 180); };
   const upd = refresh;
-  const name = () => `${slug(P.title)}${(L.skip || []).length ? '-extrait' : ''}${o.colorNames ? '-couleur' : ''}.pdf`;
+  const name = () => `${slug(P.title)}${o.version === 'actors' ? '-comediens' : '-technique'}${(L.skip || []).length ? '-extrait' : ''}${o.colorNames ? '-couleur' : ''}.pdf`;
   const getBlob = async () => (await makePDF(opts())).output('blob');
   const canShare = !!navigator.canShare;
   const dl = async () => { try { download(await getBlob(), name()); } catch (e) { toast('PDF impossible : ' + e.message, { kind: 'err' }); } };
@@ -914,6 +918,7 @@ function renderExport(c) {
     h('div.ex-grid', {},
       h('div.ex-opts', {},
         h('div.form', {},
+          opt('Version', seg([['tech', 'Technique (tout)'], ['actors', 'Comédiens (sans Cam)']], () => o.version, (v) => { o.version = v; prefs.set('scriptVersion', v); })),
           opt('Format', seg([['A4', 'A4'], ['Letter', 'US Letter']], () => o.paper, (v) => { o.paper = v; P.settings.paperSize = v; })),
           opt('Couleurs', h('div.form', {}, seg([[false, 'Noir et blanc'], [true, 'En couleur']], () => o.colorNames, (v) => { o.colorNames = v; prefs.set('exportColor', v); tint.hidden = !v; }), tint))),
         sect('Scènes : choisir et ranger', true, sceneBox),
@@ -923,6 +928,7 @@ function renderExport(c) {
           opt('Interligne', seg([[1, 'Simple'], [1.25, '1,25'], [1.5, '1,5'], [2, 'Double']], () => L.spacing || 1, (v) => { L.spacing = v; })),
           opt('Marges', seg([['narrow', 'Étroites'], ['std', 'Standard'], ['wide', 'Larges']], () => L.margins || 'std', (v) => { L.margins = v; })),
           chk('Numéros de scène dans la marge', () => o.sceneNumbers, (v) => { o.sceneNumbers = L.sceneNumbers = v; }),
+          chk('Afficher les sigles ACT / REACT dans la marge', () => !!L.tags, (v) => { L.tags = v; }),
           h('p.small.muted', {}, 'Standard = format habituel d\'un scénario (Courier 12, une page ≈ une minute).')),
         sect('Sauts de page', false,
           chk('Chaque scène commence sur une nouvelle page', () => L.sceneNewPage, (v) => { L.sceneNewPage = v; drawScenes(); }),
@@ -956,6 +962,7 @@ function renderExport(c) {
           h('div.row-btns', {},
             h('button.btn.primary', { onclick: dl }, icon('download', 16), h('span', {}, 'Télécharger le PDF')),
             h('button.btn', { onclick: full }, icon('file', 16), h('span', {}, 'Aperçu plein écran')),
+            h('button.btn', { onclick: async () => { const txt = toScriptText(P, o.version); try { await navigator.clipboard.writeText(txt); toast(`Texte de la version ${o.version === 'actors' ? 'comédiens' : 'technique'} copié.`); } catch { download(new Blob([txt], { type: 'text/plain;charset=utf-8' }), name().replace(/\.pdf$/, '.txt')); } } }, icon('file', 16), h('span', {}, 'Copier le texte')),
             canShare ? h('button.btn', { onclick: share }, icon('share', 16), h('span', {}, 'Envoyer aux acteurs')) : null)),
         h('div.form.ex-other', {},
           h('h3', {}, 'Autres formats'),

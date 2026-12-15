@@ -1,5 +1,5 @@
 // Import / export Fountain (https://fountain.io) — sous-ensemble utile aux skits.
-import { displayText, el, addCharacter, newProject } from './model.js';
+import { displayText, el, addCharacter, newProject, forVersion, reactRoles } from './model.js';
 
 const HEADING_RE = /^(INT|EXT|EST|INT\.?\/EXT|EXT\.?\/INT|I\/E)[.\s]/i;
 
@@ -27,6 +27,7 @@ export function toFountain(p, { elements = p.elements, notes = false, titlePage 
       case 'paren': out.push(t); break;
       case 'dialogue': out.push(e.cat ? t.split('\n').map(l => l.trim() ? `*${l}*` : l).join('\n') : t.replace(/\n\n+/g, '\n  \n')); break;   // réaction : italique Fountain
       case 'transition': out.push('> ' + t); break;
+      case 'cam': out.push('!CAM — ' + t); break;
       default: {
         // action : forcer si la ligne ressemble à un personnage ou un en-tête
         const lines = t.split('\n');
@@ -99,4 +100,31 @@ export function fromFountain(text, base = {}) {
     p.elements.push(el('action', b.map(l => l.replace(/^!/, '')).join('\n')));
   }
   return p;
+}
+
+// Texte simple à copier / envoyer, dans le format que l'appli relit au collage :
+// « [7] CAM — … », prénom seul, « (ton) », « ACT : … », « REACT : … ». version : 'tech' ou 'actors' (sans Cam).
+export function toScriptText(p, version = 'tech') {
+  const els = forVersion(p.elements.filter(e => !e.pending), version);
+  const roles = reactRoles(els);
+  const out = [];
+  const shot = (e) => (e.shot ? `[${e.shot}] ` : '');
+  let pendingName = null;
+  for (let i = 0; i < els.length; i++) {
+    const e = els[i], t = displayText(p, e);
+    if (!t && e.type !== 'character') continue;
+    const inSpeech = ['paren', 'dialogue'].includes(e.type);
+    if (!inSpeech) pendingName = null;
+    if (e.type === 'character') { pendingName = shot(e) + t; continue; }
+    if (inSpeech && roles.get(e.id) === 'mute') { out.push('', shot(e) + 'REACT : ' + t); continue; }
+    if (inSpeech) {
+      if (pendingName) { out.push('', pendingName); pendingName = null; }
+      out.push(roles.get(e.id) === 'tone' ? `(${t})` : shot(e) + (e.type === 'paren' ? t : t));
+      continue;
+    }
+    if (e.type === 'cam') out.push('', shot(e) + 'CAM — ' + t);
+    else if (e.type === 'action') out.push('', shot(e) + (e.cat === 'action' ? 'ACT : ' : '') + t);
+    else out.push('', shot(e) + t);
+  }
+  return out.join('\n').replace(/^\n+/, '') + '\n';
 }

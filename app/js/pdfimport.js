@@ -84,7 +84,10 @@ function toLines(page, body) {
   return lines.map(l => {
     l.items.sort((a, b) => a.x - b.x);
     const small = l.items.filter(i => i.size < body * 0.8);
-    const main = l.items.filter(i => i.size >= body * 0.8);
+    let main = l.items.filter(i => i.size >= body * 0.8);
+    // numéro de plan « [7] » posé dans la marge, devant la ligne
+    let shot = null;
+    if (main.length > 1 && /^\[[^\]]{1,12}\]$/.test(main[0].s.trim())) { shot = main[0].s.trim().slice(1, -1).trim(); main = main.slice(1); }
     const tag = small.map(i => i.s.trim()).find(s => /^(RE)?ACT$/.test(s));
     let s = '', end = null;
     for (const i of main) {
@@ -93,7 +96,7 @@ function toLines(page, body) {
     }
     return { y: l.y, x: main[0]?.x ?? l.items[0].x, end: end ?? 0, text: s.replace(/\s+/g, ' ').trim(), smallOnly: !main.length, smallText: small.map(i => i.s).join(' ').trim(),
       tag: tag === 'ACT' ? 'action' : tag === 'REACT' ? 'reaction' : null, font: main[0]?.font, size: main[0]?.size || body,
-      color: main[0]?.color, color2: main.length > 1 && main.at(-1).color !== main[0].color ? main.at(-1).color : null };
+      shot, color: main[0]?.color, color2: main.length > 1 && main.at(-1).color !== main[0].color ? main.at(-1).color : null };
   }).filter(l => l.text || l.smallOnly);
 }
 
@@ -149,6 +152,7 @@ export function layoutToProject(pdf, { title = '', collect = null } = {}) {
   const kind = (r, prev) => {
     const dx = inch(r.x), t = r.text;
     if (MORE.test(t)) return 'more';
+    if (dx < 0.5 && /^CAM\s*—\s*\S/.test(t)) return 'cam';
     if (dx < 0.5 && SCENE.test(t)) return 'scene';
     if (dx > 3 && isUpper(t) && TRANS.test(t)) return 'transition';
     if (dx > 3) return 'more';      // texte calé à droite (signature, date…) : hors scénario
@@ -168,7 +172,7 @@ export function layoutToProject(pdf, { title = '', collect = null } = {}) {
   const p = newProject({ title: title || 'Scénario importé', nameKind: 'définitif' });
   const els = [];
   let prevKind = null, prevRow = null, cur = null, speaker = null;
-  let carry = null;      // sigle posé à côté du nom : il vaut pour la ligne d'après
+  let carry = null, lastSpk = null, camInk = null;      // sigle posé à côté du nom : il vaut pour la ligne d'après
   for (let r of rows) {
     let k = kind(r, prevKind);
     if (k === 'character' && r.tag) { carry = r.tag; r = { ...r, tag: null }; }
@@ -176,19 +180,37 @@ export function layoutToProject(pdf, { title = '', collect = null } = {}) {
     if (collect) collect.push({ page: r.page, dx: Math.round(inch(r.x) * 10) / 10, text: r.text, guess: k, tag: r.tag });
     const newPara = !prevRow || r.page !== prevRow.page || r.y - prevRow.y > lh * 1.5;
     if (k === 'more') { prevRow = r; continue; }
+    const before = els.length;
+    if (k === 'cam') {
+      cur = el('cam', r.text.replace(/^CAM\s*—\s*/, '')); els.push(cur); speaker = null;
+      if (r.shot) cur.shot = r.shot;
+      camInk = r.color; prevKind = 'cam'; prevRow = r; continue;
+    }
+    if (prevKind === 'cam' && cur?.type === 'cam' && !newPara && inch(r.x) < 0.5 && !r.shot && !r.tag && (!camInk || r.color === camInk)) { cur.text += ' ' + r.text; prevRow = r; continue; }   // suite de la ligne Cam
     if (k === 'character') {
       const name = r.text.replace(/\s*\((SUITE|CONT'?D|CONTINUED|suite)\)\s*$/i, '').trim();
-      const ext = (name.match(/\s*(\([^)]*\))\s*$/) || [])[1] || '';
+      const ext = (name.match(/\s*\(([^)]*)\)\s*$/) || [])[1]?.trim() || '';   // « (OFF) » -> OFF
       const base = name.replace(/\s*\([^)]*\)\s*$/, '').trim();
       // nom répété après un saut de page : la réplique continue
       if (/\((SUITE|CONT'?D|CONTINUED)\)/i.test(r.text) && speaker && speaker.base === base) { prevKind = cur?.type || 'character'; prevRow = { ...r, page: -1 }; continue; }
-      const c = addCharacter(p, base);
+      const c = addCharacter(p, base); lastSpk = c;
       const dark = (h) => !h || /^#(0{6}|1{6}|2{6}|3{6})$/i.test(h);
       if (!c.fromPdf && !dark(r.color)) { c.color = r.color; if (r.color2 && !dark(r.color2)) c.color2 = r.color2; c.fromPdf = 1; }
       els.push(el('character', '', { charId: c.id, ...(ext ? { ext } : {}) }));
       speaker = { base }; cur = null;
+    } else if (k === 'paren' && (r.color === '#6e6e6e' || r.tag === 'reaction') && /^\(.*\)$/.test(r.text) && speaker) {
+      cur = el('dialogue', r.text.slice(1, -1).trim(), { cat: 'reaction' }); els.push(cur);   // le ton (REACT) affiché « (…) » en gris
+      k = 'dialogue';
+    } else if (k === 'action' && !r.tag && !newPara && cur?.type === 'dialogue' && cur.cat === 'reaction' && prevKind === 'dialogue') {
+      cur.text += ' ' + r.text; k = 'dialogue';                   // suite d'une réaction muette sur plusieurs lignes
+    } else if (k === 'action' && r.tag === 'reaction' && lastSpk) {
+      // réaction muette (affichée comme une action) : rendue au personnage nommé dedans, sinon au dernier qui a parlé
+      const named = p.characters.find(c => new RegExp('^' + c.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i').test(r.text)) || lastSpk;
+      if (!(speaker && speaker.base === named.name && els.at(-1)?.type === 'dialogue')) els.push(el('character', '', { charId: named.id }));
+      cur = el('dialogue', r.text, { cat: 'reaction' }); els.push(cur);
+      speaker = { base: named.name }; k = 'dialogue';
     } else if (k === 'dialogue' || k === 'paren') {
-      if (cur && cur.type === k && !r.tag && (k === 'dialogue' ? !(r.page === prevRow?.page && r.y - prevRow.y > lh * 1.5) : !cur.text.endsWith(')'))) cur.text += ' ' + r.text;
+      if (cur && cur.type === k && cur.cat !== 'reaction' && !r.tag && (k === 'dialogue' ? !(r.page === prevRow?.page && r.y - prevRow.y > lh * 1.5) : !cur.text.endsWith(')'))) cur.text += ' ' + r.text;
       else { cur = el(k, r.text); els.push(cur); }
       if (r.tag) cur.cat = r.tag;
     } else {
@@ -197,6 +219,7 @@ export function layoutToProject(pdf, { title = '', collect = null } = {}) {
       else { cur = el(k, r.text); els.push(cur); if (k === 'scene' || k === 'transition') { speaker = null; cur = null; } }
       if (r.tag && cur) cur.cat = r.tag;
     }
+    if (r.shot) { const tgt = els[before] || cur; if (tgt && !tgt.shot) tgt.shot = r.shot; }
     prevKind = k === 'action' && !newPara && prevKind === 'action' ? 'action' : k;
     prevRow = r;
   }

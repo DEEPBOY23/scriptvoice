@@ -27,9 +27,20 @@ function clean(raw) {
   l = l.replace(/^>\s*/, '').replace(/^[•▪●◦]\s*/, '').replace(/\*\*|__/g, '');
   l = l.replace(/^\d{1,4}\s*[.)]\s+(?=\S)/, '');                     // « 12. LUCAS : … » (lignes numérotées)
   l = l.replace(/^[-–—]\s+(?=[A-Za-zÀ-ÿ][^:]{0,30}\s*(?:\([^()]*\))?\s*:)/, ''); // « - Lucas : … »
-  const it = l.match(/^[*_]([^*_].*?)[*_]$/);              // *(il sourit)* ou _texte_ : ligne en italique
+  const it = l.match(/^[*_]([^*_].*?)[*_]$/) || l.match(/^\*\s+(\S.*)$/);   // *(il sourit)*, _texte_ ou « * texte » : action en italique
   if (it) l = it[1].trim();
-  return { l, header, italic: !!it };
+  // numéro de plan en tête de ligne : « [7] … », « [14 bis] »
+  let shot = null;
+  const sm = l.match(/^\[\s*(\d+[^\]]{0,10})\s*\]\s*/);
+  if (sm) { shot = sm[1].trim(); l = l.slice(sm[0].length); }
+  // ligne caméra : « CAM — … », « CAM : … »
+  const cm = l.match(/^CAM\s*[—–:\-]\s*(\S.*)$/i);
+  if (cm) return { l: cm[1].trim(), header, italic: false, mark: 'cam', shot };
+  // sigles écrits devant la ligne : « ACT : … », « REACT : … », « [ACT] … »
+  const mk = l.match(/^\[?\s*(ACT|REACT)\s*\]?\s*[:：—–-]?\s+(\S.*)$/);
+  let mark = null;
+  if (mk && (mk[0].startsWith('[') || /^(ACT|REACT)\s*[:：—–-]/.test(l))) { mark = mk[1] === 'ACT' ? 'action' : 'reaction'; l = mk[2].trim(); }
+  return { l, header, italic: !!it, mark, shot };
 }
 
 // « LUCAS (off) : texte » -> { name, ext, paren, body }
@@ -118,40 +129,55 @@ export function parseScript(text, project = { characters: [] }, { extra = [], ig
   const out = [];
   let speaker = null;          // personnage dont on lit la réplique (format « nom seul sur sa ligne »)
   let lastName = null;         // dernier personnage ayant parlé (pour ne pas répéter son nom)
+  let pendingShot = null;
+  const push = (...xs) => { if (pendingShot && xs[0]) { xs[0].shot = pendingShot; pendingShot = null; } return out.push(...xs); };
   const say = (name, ext, paren, body) => {
     const last = out[out.length - 1];
     const same = nameKey(name) === nameKey(lastName || '') && last && (last.type === 'dialogue' || last.type === 'paren') && !ext;
-    if (!same) out.push(el('character', '', { name, ext }));
-    if (paren) out.push(el('paren', paren));
+    if (!same) push(el('character', '', { name, ext }));
+    if (paren) push(el('paren', paren));
     if (body) {
       const prev = out[out.length - 1];
-      if (same && !paren && prev.type === 'dialogue') prev.text += ' ' + body; else out.push(el('dialogue', body));
+      if (same && !paren && prev.type === 'dialogue') prev.text += ' ' + body; else push(el('dialogue', body));
     }
     lastName = name;
   };
-  const action = (t) => { const last = out[out.length - 1]; if (last?.type === 'action' && !last.gap) last.text += '\n' + t; else out.push(el('action', t)); lastName = null; };
+  const action = (t) => { const last = out[out.length - 1]; if (last?.type === 'action' && !last.gap) last.text += '\n' + t; else push(el('action', t)); lastName = null; };
 
   // pour chaque ligne du texte d'origine : qui parle (sert à colorer le texte d'origine dans « Écrire »)
   const rowWho = [];
   const whoNow = () => { const last = out[out.length - 1]; if (!last || !['character', 'dialogue', 'paren'].includes(last.type)) return null; for (let k = out.length - 1; k >= 0; k--) if (out[k].type === 'character') return out[k].name; return null; };
   for (let i = 0; i < rows.length; i++) {
     if (i > 0) rowWho[i - 1] = rows[i - 1].l ? whoNow() : null;
-    const { l, header, italic } = rows[i];
+    const { l, header, italic, mark, shot } = rows[i];
+    if (shot) pendingShot = shot;
     if (!l || /^(-{3,}|\*{3,}|_{3,}|={3,})$/.test(l)) { speaker = null; const last = out[out.length - 1]; if (last) last.gap = true; continue; }
     if (/^personnages?\s*:/i.test(l)) continue;          // « Personnages : Lucas, Emma » : la liste, pas du texte
+    if (mark === 'cam') { push(el('cam', l)); speaker = lastName = null; continue; }
+    // ACT (ou ligne en italique / commencée par *) : action à sa place ; REACT : réaction du personnage
+    if (mark === 'reaction') {
+      const known = [...new Set([...out.filter(e => e.type === 'character').map(e => e.name), ...project.characters.map(c => c.name), ...extra])];
+      const who = whoNow() || known.find(n => new RegExp('^' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i').test(l));
+      if (who) {
+        if (whoNow() !== who) push(el('character', '', { name: who, ext: '' }));
+        push(el('dialogue', l, { cat: 'reaction' })); lastName = who; speaker = who; continue;
+      }
+      push(el('action', l, { cat: 'action' })); lastName = speaker = null; continue;
+    }
+    if (mark === 'action' || (italic && !/^\(.*\)$/.test(l))) { push(el('action', l, { cat: 'action' })); lastName = speaker = null; continue; }
     // en-têtes de scène
     const sn = l.match(SCENE_NUM_RE);
     if (SCENE_RE.test(l) || sn) {
       const rest = sn ? sn[1].trim() : l;
-      out.push(el('scene', rest ? (formatSceneHeading(rest) || rest.toUpperCase()) : l.toUpperCase()));
+      push(el('scene', rest ? (formatSceneHeading(rest) || rest.toUpperCase()) : l.toUpperCase()));
       speaker = lastName = null; continue;
     }
-    if (header) { if (!out.length && !speaker) continue; speaker = null; out.push(el('scene', formatSceneHeading(l) || l.toUpperCase())); lastName = null; continue; }
-    if (TRANS_RE.test(l) && !cue(l)?.paren && (l.endsWith(':') || l.split(' ').length >= 2 || /^(CUT|FIN|NOIR|COUPE)\.$/.test(l))) { out.push(el('transition', l.replace(/\.$/, ''))); speaker = lastName = null; continue; }
+    if (header) { if (!out.length && !speaker) continue; speaker = null; push(el('scene', formatSceneHeading(l) || l.toUpperCase())); lastName = null; continue; }
+    if (TRANS_RE.test(l) && !cue(l)?.paren && (l.endsWith(':') || l.split(' ').length >= 2 || /^(CUT|FIN|NOIR|COUPE)\.$/.test(l))) { push(el('transition', l.replace(/\.$/, ''))); speaker = lastName = null; continue; }
     // indication seule « (un temps) »
     const pm = l.match(/^\(([^()]{1,120})\)$/);
     if (pm) {
-      if (speaker || (lastName && out[out.length - 1]?.type === 'dialogue' && !out[out.length - 1].gap)) { out.push(el('paren', pm[1].trim())); continue; }
+      if (speaker || (lastName && out[out.length - 1]?.type === 'dialogue' && !out[out.length - 1].gap)) { push(el('paren', pm[1].trim())); continue; }
       const nx = rows.slice(i + 1).find(r => r.l)?.l || '';
       const ni = inline(nx);
       if (ni && accept(ni.name)) { rows[i + 1 + rows.slice(i + 1).findIndex(r => r.l)].pre = pm[1].trim(); continue; }
@@ -177,21 +203,28 @@ export function parseScript(text, project = { characters: [] }, { extra = [], ig
       // 1re ligne sous le nom, courte, sans parole, suivie d'une vraie réplique : c'est une indication de jeu (« MARQUE UNE PAUSE. »)
       if (last.type === 'character' && !looksSpoken(l) && l.split(/\s+/).length <= 5 && /\.$/.test(l) && !/…/.test(l)) {
         const nx = rows[i + 1]?.l;
-        if (nx && looksSpoken(nx) && !cue(nx) && !lowCue(nx)) { out.push(el('paren', l.replace(/\.$/, '').toLowerCase())); continue; }
+        if (nx && looksSpoken(nx) && !cue(nx) && !lowCue(nx)) { push(el('paren', l.replace(/\.$/, '').toLowerCase())); continue; }
       }
       // ligne suivante sans parole : la réplique est finie, c'est une action
       if (last.type === 'dialogue' && (TRANS_RE.test(l) || isStage(l, known))) {
         speaker = null;
-        if (TRANS_RE.test(l)) { out.push(el('transition', l.replace(/\.$/, ''))); lastName = null; } else action(l);
+        if (TRANS_RE.test(l)) { push(el('transition', l.replace(/\.$/, ''))); lastName = null; } else action(l);
         continue;
       }
-      if (last.type === 'dialogue') last.text += ' ' + l; else out.push(el('dialogue', l));
+      if (last.type === 'dialogue') last.text += ' ' + l; else push(el('dialogue', l));
       continue;
     }
     action(l);
   }
   if (rows.length) rowWho[rows.length - 1] = rows[rows.length - 1].l ? whoNow() : null;
   out.forEach(e => delete e.gap);
+  // ton écrit après la réplique (« Mon amour, non. » puis « (sèche) ») : remis sous le prénom, avant la réplique
+  for (let k = 1; k < out.length; k++) {
+    if (out[k].type !== 'paren' || out[k - 1].type !== 'dialogue' || ['dialogue', 'paren'].includes(out[k + 1]?.type)) continue;
+    let s0 = k - 1; while (['dialogue', 'paren'].includes(out[s0 - 1]?.type)) s0--;
+    if (out[s0 - 1]?.type !== 'character' || out.slice(s0, k).some(e => e.type === 'paren')) continue;
+    const [pe] = out.splice(k, 1); out.splice(s0, 0, pe);
+  }
   // une ligne de personnage sans rien derrière n'a pas de sens
   const elements = out.filter((e, k) => e.type !== 'character' || ['dialogue', 'paren'].includes(out[k + 1]?.type));
   const names = [];

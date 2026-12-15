@@ -1,15 +1,16 @@
 // Modèle de données SCRIPTVOICE — pur JS, sans DOM (testable sous Node).
 
-export const TYPES = ['scene', 'action', 'character', 'paren', 'dialogue', 'transition'];
+export const TYPES = ['scene', 'action', 'cam', 'character', 'paren', 'dialogue', 'transition'];
 export const TYPE_LABELS = {
   scene: 'En-tête de scène',
   action: 'Action',
+  cam: 'Caméra (valeur de plan, mouvement, optique…)',
   character: 'Personnage',
   paren: 'Indication de jeu',
   dialogue: 'Dialogue',
   transition: 'Transition',
 };
-export const TYPE_SHORT = { scene: 'Scène', action: 'Action', character: 'Perso', paren: 'Jeu', dialogue: 'Dialogue', transition: 'Trans.' };
+export const TYPE_SHORT = { scene: 'Scène', action: 'Action', cam: 'Cam', character: 'Perso', paren: 'Jeu', dialogue: 'Dialogue', transition: 'Trans.' };
 
 export const DEFAULT_PARENS = ['en colère', 'hésitant', 'à voix basse', 'ironique', 'un temps', 'long silence'];
 
@@ -183,6 +184,38 @@ export function fmtDuration(sec) {
 }
 
 // Ce qui va dans le PDF / la lecture acteurs : jamais les suggestions non validées.
+// Numéros de plan (« 7 », « 14 bis ») : tapés par l'auteur, jamais recalculés.
+export const shotKey = (s) => { const m = String(s || '').trim().match(/^(\d+)\s*(.*)$/); return m ? +m[1] + (m[2] ? 0.5 : 0) : NaN; };
+export function nextShot(elements) {
+  const n = elements.map(e => parseInt(e.shot, 10)).filter(Number.isFinite);
+  return String(n.length ? Math.max(...n) + 1 : 1);
+}
+// Doublons et désordre : signalés, jamais corrigés. Map id -> message.
+export function shotIssues(elements) {
+  const out = new Map(), seen = new Map();
+  let last = -Infinity;
+  for (const e of elements) {
+    if (!e.shot) continue;
+    const k = String(e.shot).trim().toLowerCase(), v = shotKey(e.shot);
+    if (seen.has(k)) out.set(e.id, `Le plan [${e.shot}] existe déjà plus haut.`);
+    else if (Number.isFinite(v) && v < last) out.set(e.id, `Le plan [${e.shot}] arrive après un numéro plus grand.`);
+    seen.set(k, e.id); if (Number.isFinite(v)) last = Math.max(last, v);
+  }
+  return out;
+}
+// Les deux versions du même texte : 'tech' (tout) ou 'actors' (sans les lignes Cam ; leur n° de plan passe
+// sur la ligne visible suivante, pour ne jamais disparaître).
+export function forVersion(elements, version = 'tech') {
+  if (version !== 'actors') return elements;
+  const out = []; let carry = null;
+  for (const e of elements) {
+    if (e.type === 'cam') { if (e.shot && !carry) carry = e.shot; continue; }
+    if (carry && !e.shot && e.type !== 'scene') { out.push({ ...e, shot: carry }); carry = null; }
+    else { out.push(e); if (e.shot) carry = null; }
+  }
+  return out;
+}
+
 export function printableElements(elements) {
   return elements.filter(e => !e.pending && displayTextNonEmpty(e));
 }
@@ -342,6 +375,21 @@ export function splitAt(p, elId, pos) {
 
 // --- Manipuler une réplique entière (fenêtre « Réplique » de l'onglet Écrire)
 // bloc d'une réplique : [personnage, indications…, réplique] ; pour une action : l'action seule
+// Affichage des « REACT » (réactions) : juste avant une réplique du même personnage et courte (≤ 6 mots)
+// = le ton, affiché « (sèche) » sous le prénom ; sinon = réaction muette, affichée comme une action.
+// Ne change rien aux données. Renvoie Map id -> 'tone' | 'mute'.
+export const TONE_MAX_WORDS = 6;
+export function reactRoles(elements) {
+  const roles = new Map();
+  elements.forEach((e, i) => {
+    if (e.type !== 'dialogue' || e.cat !== 'reaction') return;
+    const nx = elements[i + 1];
+    const words = (e.text || '').trim().split(/\s+/).filter(Boolean).length;
+    roles.set(e.id, nx && nx.type === 'dialogue' && nx.cat !== 'reaction' && words <= TONE_MAX_WORDS ? 'tone' : 'mute');
+  });
+  return roles;
+}
+
 export function blockOf(p, elId) {
   const els = p.elements, idx = els.findIndex(e => e.id === elId);
   if (idx < 0) return null;

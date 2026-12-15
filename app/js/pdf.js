@@ -25,6 +25,9 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
     boldHeadings = true,
     colorNames = false,         // version couleur : noms des personnages dans leur couleur (dégradé possible)
     tintLines = false,          // + répliques surlignées dans la couleur du personnage
+    tags = true,                // sigles « ACT » / « REACT » dans la marge
+    version = 'tech',           // 'tech' (tout) ou 'actors' (sans les lignes Cam)
+    camColor = '#0f8b8d',       // couleur des lignes Cam
     layout = null,              // mise en page choisie (taille, marges, ordre des scènes, titre, en-têtes…)
   } = opts;
   const L = layout || {}, T = L.title || {};
@@ -33,7 +36,8 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
   // couleur lisible sur papier blanc (un personnage « blanc » sort en gris foncé)
   const inkFor = Object.fromEntries((p.characters || []).map(c => [c.id, hexToRgb(readableOn(c.color || '#000000', '#ffffff', 3.2))]));
   const arr = sceneId ? { elements: sceneElements(p, sceneId) } : layout ? arrangeElements(p, L) : { elements: p.elements };
-  const { pages, geo: G } = paginate(p, { elements: arr.elements, paper, sceneNumbers, boldHeadings, layout: L, sceneNoOf: arr.sceneNoOf });
+  const hasShots = arr.elements.some(e => e.shot);
+  const { pages, geo: G } = paginate(p, { elements: arr.elements, paper, sceneNumbers, boldHeadings, layout: L, sceneNoOf: arr.sceneNoOf, version });
   const P = PAPER[paper];
   const CW = G.cw, FS = G.size, base = BASE * G.line / LINE;
   const doc = new JsPDF({ unit: 'in', format: paper === 'A4' ? 'a4' : 'letter', compress: true });
@@ -99,7 +103,7 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
       else if (!['dialogue', 'paren', 'blank'].includes(ln.type)) speaker = null;
       if (ln.type === 'blank' || !ln.text) return;
       const colored = colorNames && ln.type === 'character' && inkFor[ln.charId];
-      if (colorNames && tintLines && speaker && tintFor[speaker] && ['dialogue', 'paren'].includes(ln.type) && !ln.italic) {
+      if (colorNames && tintLines && speaker && tintFor[speaker] && ['dialogue', 'paren'].includes(ln.type) && !ln.italic && !ln.tone) {
         doc.setFillColor(...tintFor[speaker]);
         doc.rect(lineX(ln) - 0.05, G.top + row * G.line + 0.01, ln.text.length * CW + 0.1, G.line, 'F');
       }
@@ -110,17 +114,24 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
         [...ln.text].forEach((ch, k) => { doc.setTextColor(...a.map((v, i) => Math.round(v + (b[i] - v) * k / n))); doc.text(ch, x0 + k * CW, at(row)); });
       } else {
         if (colored) doc.setTextColor(...inkFor[ln.charId]);
+        if (ln.tone) doc.setTextColor(110, 110, 110);       // le ton (REACT avant la réplique) : en gris
+        if (ln.type === 'cam') doc.setTextColor(...hexToRgb(camColor));  // ligne Cam : couleur à part
         doc.text(ln.text, lineX(ln), at(row));
       }
-      if (colored) doc.setTextColor(0, 0, 0);
-      if (ln.tag) {     // sigle « ACT » / « REACT » juste à gauche du texte
+      if (colored || ln.tone || ln.type === 'cam') doc.setTextColor(0, 0, 0);
+      if (ln.shot) {     // numéro de plan « [7] » dans la marge gauche
+        doc.setFont('CourierPrime', 'bold'); doc.setFontSize(Math.min(10, FS)); doc.setTextColor(60, 60, 60);
+        doc.text(`[${ln.shot}]`, G.left - 0.42, at(row), { align: 'right' });
+        doc.setFontSize(FS); doc.setTextColor(0, 0, 0);
+      }
+      if (ln.tag && tags) {     // sigle « ACT » / « REACT » juste à gauche du texte
         doc.setFont('CourierPrime', 'bold'); doc.setFontSize(7 * FS / 12); doc.setTextColor(110, 110, 110);
         doc.text(ln.tag === 'action' ? 'ACT' : 'REACT', lineX(ln) - 0.12, at(row) - 0.02, { align: 'right' });
         doc.setFontSize(FS); doc.setTextColor(0, 0, 0);
       }
       if (ln.sceneNo) {
         doc.setFont('CourierPrime', 'normal');
-        doc.text(String(ln.sceneNo), G.left - 0.6, at(row), { align: 'right' });
+        if (!hasShots) doc.text(String(ln.sceneNo), G.left - 0.6, at(row), { align: 'right' });   // plans à gauche, scènes à droite
         doc.text(String(ln.sceneNo), G.right + 0.35, at(row));
       }
     });
