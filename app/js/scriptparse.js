@@ -97,7 +97,7 @@ function isStage(l, names) {
 
 // ——— Détection automatique, sur l'appareil, sans IA : CAM / REACT / ACT ———
 // Vocabulaire de tournage : une ligne qui en parle est une ligne Cam.
-const CAM_RE = /(^|[^\p{L}])(?:(?:très |tres )?gros plans?|plans? (?:large|larges|serré|serre|serrés|moyen|américain|americain|rapproché|rapproche|d['’]ensemble|séquence|sequence|fixe|poitrine|taille|subjectif|aérien|aerien|large)|insert|travellings?|slider|panoramique|pano|whip(?: pan)?|zoom|dézoom|dezoom|drone|steadicam|gimbal|caméra|camera|cam |contre-?plongée|contre-?plongee|plongée|plongee|focale|\d{2,3} ?mm|probe|macro|packshot|pack-shot|carton (?:de fin|final)|end ?card|champ[- ]contre-?champ|en amorce|cadrage|cadre serré|ralenti|slow[- ]?motion|time-?lapse|top shot|grand[- ]angle|téléobjectif|dolly|grue|caméra (?:à l['’]épaule|épaule)|handheld|pov|plan subjectif|over the shoulder|split screen|rack focus|bascule de point|mise au point)(?=$|[^\p{L}])/iu;
+const CAM_RE = /(^|[^\p{L}])(?:(?:très |tres )?gros plans?|plans? (?:large|larges|serré|serre|serrés|moyen|américain|americain|rapproché|rapproche|d['’]ensemble|séquence|sequence|fixe|poitrine|taille|subjectif|aérien|aerien|large)|insert|travellings?|slider|panoramique|pano|whip(?: pan)?|zoom|dézoom|dezoom|drone|steadicam|gimbal|caméra|camera|cam |contre-?plongée|contre-?plongee|plong[ée]e(?! dans)|focale|\d{2,3} ?mm|probe|macro|packshot|pack-shot|carton (?:de fin|final)|end ?card|champ[- ]contre-?champ|en amorce|cadrage|cadre serré|ralenti|slow[- ]?motion|time-?lapse|top shot|grand[- ]angle|téléobjectif|dolly|grue|caméra (?:à l['’]épaule|épaule)|handheld|pov|plan subjectif|over the shoulder|split screen|rack focus|bascule de point|mise au point)(?=$|[^\p{L}])/iu;
 // Verbes de réaction : le personnage réagit à ce qu'on vient de lui dire.
 const REACT_RE = /^(?:se fige|se crispe|se tend|se raidit|se tait|se mord la lèvre|se décompose|se decompose|sourit|souris|soupire|rougit|rit|ricane|pouffe|glousse|grimace|sursaute|recule|tressaille|blêmit|blemit|pâlit|palit|déglutit|deglutit|acquiesce|hésite|hesite|tique|frissonne|hausse (?:les|un) sourcils?|hausse les épaules|hausse les epaules|baisse les yeux|baisse la tête|lève les yeux|leve les yeux|roule des yeux|écarquille|ecarquille|cligne|détourne (?:le regard|les yeux)|detourne (?:le regard|les yeux)|fronce les sourcils|hoche la tête|hoche la tete|secoue la tête|secoue la tete|éclate (?:de rire|en sanglots)|eclate (?:de rire|en sanglots)|fond en larmes|marque (?:une|un) (?:pause|temps)|reste (?:silencieu|muet|bouche bée|figé|fige|sans voix|interdit|bloqué)|la regarde|le regarde|les regarde|le fixe|la fixe|le dévisage|la dévisage|n['’]en revient pas|lève un sourcil|serre les dents|serre la mâchoire|ferme les yeux|prend une inspiration|inspire|expire|avale sa salive|s['’]étrangle|s['’]etrangle|s['’]esclaffe|se renfrogne|se rembrunit|bougonne|lâche un soupir)\b/iu;
 const escRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -127,7 +127,9 @@ function detectKinds(out, names) {
     if (e.type === 'scene') { lastSpk = null; continue; }
     if (e.type !== 'action' || e.cat) continue;               // ce que tu as marqué toi-même (ACT :, CAM —) n'est jamais changé
     // plusieurs lignes de description à la suite : séparées si elles ne sont pas du même genre (Cam, réaction, action…)
-    const parts = e.text.split('\n').map(x => x.trim()).filter(Boolean);
+    let parts = e.text.split('\n').map(x => x.trim()).filter(Boolean);
+    // une seule ligne (souvent le cas d'un PDF, qui recolle les paragraphes) : on regarde phrase par phrase
+    if (parts.length === 1) parts = parts[0].split(/(?<=[.!?…])\s+(?=[A-ZÀ-ÝŒ«"—])/u);
     if (parts.length > 1 && new Set(parts.map(x => classifyLine(x, names, lastSpk).kind)).size > 1) {
       out.splice(k, 1, ...parts.map((x, j) => ({ ...e, id: e.id + (j ? 'p' + j : ''), text: x }))); k--; continue;
     }

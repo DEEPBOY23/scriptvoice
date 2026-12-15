@@ -840,3 +840,7 @@ body.lines-color .row.spk.cat-reaction .fld, body.lines-color .row.spk.cg.cat-re
   .row-more:hover { background: var(--accent-soft); color: var(--accent); }
   .script.selecting .row-more { display: none; }
 }
+
+/* Import PDF : bandeau au-dessus de la vérification */
+.paste-pdf { display: flex; gap: 10px; align-items: flex-start; margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); border: 1px solid var(--line2); font-size: 14px; line-height: 1.4; }
+.paste-pdf svg { flex: none; margin-top: 2px; }

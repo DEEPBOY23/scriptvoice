@@ -229,7 +229,7 @@ async function importPdf(f) {
       same.id = uid('p_'); same.updatedAt = Date.now();
       same.settings = { ...defaultSettings(), ...(same.settings || {}) };
       await store.putProject(same);
-      t?.remove?.();
+      t?.classList.remove('show');
       toast(`« ${same.title} » retrouvé à l'identique.`, { ms: 5000 });
       return go(`#/p/${same.id}/write`);
     }
@@ -242,12 +242,16 @@ async function importPdf(f) {
     }
     if (!pdf.title && p.title === 'Scénario importé') p.title = name;
     p.settings = { ...defaultSettings(), ...(p.settings || {}) };
+    // Pas de création directe : le texte lu passe par l'écran de vérification de « Coller »
+    // (détection ACT / REACT / CAM, tout se corrige avant d'ajouter). Les personnages repérés sont gardés.
+    const text = toScriptText(p, 'tech');
+    p.elements = [];
     await store.putProject(p);
-    t?.remove?.();
-    const n = p.elements.filter(e => e.type === 'scene').length;
-    toast(`« ${p.title} » importé : ${n} scène${n > 1 ? 's' : ''}, ${p.characters.length} personnage${p.characters.length > 1 ? 's' : ''}.`, { ms: 5000 });
-    go(`#/p/${p.id}/write`);
-  } catch (e) { t?.remove?.(); throw e; }
+    t?.classList.remove('show');
+    pasteDraft = text; pasteParsed = null; pasteExtra = []; pasteIgnore = []; pasteOrig = null;
+    pasteFromPdf = f.name;
+    go(`#/p/${p.id}/paste`);
+  } catch (e) { t?.classList.remove('show'); throw e; }
 }
 
 async function openSettings() {
@@ -670,6 +674,7 @@ function recount(parsed) {
   parsed.scenes = parsed.elements.filter(e => e.type === 'scene').length;
 }
 let pasteParsed = null;   // dernière analyse (gardée si l'on change d'onglet)
+let pasteFromPdf = null;   // nom du PDF qu'on vient d'importer : analyse lancée tout de suite
 function renderPaste(c) {
   const target = targetPicker();
   const res = h('div.paste-res', { 'aria-live': 'polite' });
@@ -737,11 +742,14 @@ function renderPaste(c) {
         h('button.btn', { onclick: () => pasteText({ where: target.value }, ta.value.trim(), parsed) }, icon('users', 16), h('span', {}, parsed.names.length ? 'Corriger phrase par phrase (jeu)' : 'Jouer à « Qui parle ? »')))].filter(Boolean));
   }
   ta.addEventListener('input', () => { pasteDraft = ta.value; if (parsed) { parsed = null; show(); } else paint(); });
-  c.replaceChildren(h('div.panel.paste', {},
-    h('div.panel-head', {}, h('h2', {}, 'Coller un script'),
+  const fromPdf = pasteFromPdf; pasteFromPdf = null;
+  c.replaceChildren(h('div.panel.paste', {}, ...[
+    h('div.panel-head', {}, h('h2', {}, fromPdf ? 'Vérifier le PDF importé' : 'Coller un script'),
       h('button.btn.small', { onclick: async () => { try { const x = await navigator.clipboard.readText(); if (x) { ta.value = x; pasteDraft = x; parsed = null; show(); } } catch { ta.focus(); toast('Touchez la zone de texte, puis « Coller ».'); } } }, icon('file', 14), h('span', {}, 'Coller depuis le presse-papiers'))),
-    wrap, res));
+    fromPdf ? h('div.paste-pdf', {}, icon('file', 16), h('span', {}, h('b', {}, `« ${fromPdf} » lu sur votre appareil.`), ' Vérifiez qui parle, les actions, réactions et mouvements de caméra, corrigez si besoin, puis touchez « Ajouter au scénario ».')) : null,
+    wrap, res].filter(Boolean)));
   show();
+  if (fromPdf) analyse();
 }
 // Texte d'origine gardé dans le projet (onglet Écrire → « Texte d'origine »), pour comparer avec le script annoté
 function keepSource(text) {

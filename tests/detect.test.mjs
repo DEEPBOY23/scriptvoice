@@ -36,3 +36,14 @@ test('classifyLine : questions et paroles ne sont jamais prises pour des actions
   assert.equal(classifyLine('Travelling avant sur la porte.', []).kind, 'cam');
   assert.equal(classifyLine('Elle se fige.', ['Flore'], 'Flore').name, 'Flore');
 });
+
+test('paragraphes recollés (PDF) : phrases de genres différents séparées', () => {
+  const r = parseScript('INT. CUISINE — NUIT\n\nLa pièce est sombre. Travelling lent vers Marius, assis seul.\n\nMARIUS\nTu restes là ?\n\nMarius détourne le regard et soupire. Gros plan sur la boîte de pizza.', { characters: [] });
+  const sig = r.elements.map(e => e.type + (e.cat ? ':' + e.cat : '')).join(' ');
+  assert.equal(sig, 'scene action cam character dialogue character dialogue:reaction cam');
+});
+
+test('« plongée dans la pénombre » reste une description', () => {
+  assert.equal(classifyLine('La pièce est plongée dans la pénombre.', [], null).kind, '');
+  assert.equal(classifyLine('Plongée sur la ville.', [], null).kind, 'cam');
+});

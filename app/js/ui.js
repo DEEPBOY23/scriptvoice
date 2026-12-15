@@ -92,6 +92,7 @@ export function toast(msg, { kind = '', ms = 3200, action = null } = {}) {
   t.textContent = msg; t.className = 'toast show ' + kind;
   if (action) { ms = Math.max(ms, 6000); t.append(h('button.toast-act', { onclick: () => { t.classList.remove('show'); action.run(); } }, action.label)); }
   clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms);
+  return t;
 }
 
 // Boîte de dialogue modale (<dialog>) — retourne une promesse.
