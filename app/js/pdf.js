@@ -28,12 +28,15 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
     tags = true,                // sigles « ACT » / « REACT » dans la marge
     version = 'tech',           // 'tech' (tout) ou 'actors' (sans les lignes Cam)
     camColor = '#0f8b8d',       // couleur des lignes Cam
+    myColors = {},              // « Mes couleurs » : act, react, tone, shot, scene (null = d'origine)
     layout = null,              // mise en page choisie (taille, marges, ordre des scènes, titre, en-têtes…)
   } = opts;
   const L = layout || {}, T = L.title || {};
   const ink2For = Object.fromEntries((p.characters || []).filter(c => c.color2).map(c => [c.id, hexToRgb(readableOn(c.color2, '#ffffff', 3.2))]));
   const tintFor = Object.fromEntries((p.characters || []).map(c => [c.id, hexToRgb(c.color || '#cccccc').map(v => Math.round(v + (255 - v) * 0.8))]));
   // couleur lisible sur papier blanc (un personnage « blanc » sort en gris foncé)
+  // couleurs choisies, foncées si trop pâles pour le papier
+  const mine = Object.fromEntries(Object.entries(myColors || {}).filter(([k, v]) => v && k !== 'cam').map(([k, v]) => [k, hexToRgb(readableOn(v, '#ffffff', 3.2))]));
   const inkFor = Object.fromEntries((p.characters || []).map(c => [c.id, hexToRgb(readableOn(c.color || '#000000', '#ffffff', 3.2))]));
   const arr = sceneId ? { elements: sceneElements(p, sceneId) } : layout ? arrangeElements(p, L) : { elements: p.elements };
   const hasShots = arr.elements.some(e => e.shot);
@@ -102,6 +105,7 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
       if (ln.type === 'character') speaker = ln.charId;
       else if (!['dialogue', 'paren', 'blank'].includes(ln.type)) speaker = null;
       if (ln.type === 'blank' || !ln.text) return;
+      let tinted = false;
       const colored = colorNames && ln.type === 'character' && inkFor[ln.charId];
       if (colorNames && tintLines && speaker && tintFor[speaker] && ['dialogue', 'paren'].includes(ln.type) && !ln.italic && !ln.tone) {
         doc.setFillColor(...tintFor[speaker]);
@@ -114,13 +118,16 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
         [...ln.text].forEach((ch, k) => { doc.setTextColor(...a.map((v, i) => Math.round(v + (b[i] - v) * k / n))); doc.text(ch, x0 + k * CW, at(row)); });
       } else {
         if (colored) doc.setTextColor(...inkFor[ln.charId]);
-        if (ln.tone) doc.setTextColor(110, 110, 110);       // le ton (REACT avant la réplique) : en gris
+        if (ln.tone) doc.setTextColor(...(mine.tone || [110, 110, 110]));       // le ton (REACT avant la réplique) : en gris
+        else if (ln.cat === 'action' && mine.act) { doc.setTextColor(...mine.act); tinted = true; }
+        else if (ln.cat === 'reaction' && mine.react) { doc.setTextColor(...mine.react); tinted = true; }
+        if (ln.type === 'scene' && mine.scene) { doc.setTextColor(...mine.scene); tinted = true; }
         if (ln.type === 'cam') doc.setTextColor(...hexToRgb(camColor));  // ligne Cam : couleur à part
         doc.text(ln.text, lineX(ln), at(row));
       }
-      if (colored || ln.tone || ln.type === 'cam') doc.setTextColor(0, 0, 0);
+      if (colored || tinted || ln.tone || ln.type === 'cam') doc.setTextColor(0, 0, 0);
       if (ln.shot) {     // numéro de plan « [7] » dans la marge gauche
-        doc.setFont('CourierPrime', 'bold'); doc.setFontSize(Math.min(10, FS)); doc.setTextColor(60, 60, 60);
+        doc.setFont('CourierPrime', 'bold'); doc.setFontSize(Math.min(10, FS)); doc.setTextColor(...(mine.shot || [60, 60, 60]));
         doc.text(`[${ln.shot}]`, G.left - 0.42, at(row), { align: 'right' });
         doc.setFontSize(FS); doc.setTextColor(0, 0, 0);
       }

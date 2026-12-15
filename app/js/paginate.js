@@ -83,13 +83,13 @@ function buildUnits(p, elements, opts) {
       const role = roles.get(e.id);
       if (role === 'mute') {          // réaction muette : comme une action, à sa place
         speech = null;
-        units.push({ kind: 'action', lines: wrap(t, opts.G.W.action).map((text, k) => ({ type: 'action', text, italic: true, tag: k === 0 ? 'reaction' : undefined, who: k === 0 ? cue.charId : undefined, shot: k === 0 ? e.shot || cue.shot : undefined })), before: 1 });
+        units.push({ kind: 'action', lines: wrap(t, opts.G.W.action).map((text, k) => ({ type: 'action', text, italic: true, cat: 'reaction', tag: k === 0 ? 'reaction' : undefined, who: k === 0 ? cue.charId : undefined, shot: k === 0 ? e.shot || cue.shot : undefined })), before: 1 });
         continue;
       }
       const n0 = speech ? speech.lines.length : 1;
       if (!speech) { speech = { kind: 'speech', charId: cue.charId, name: cue.text.replace(/\s*\(.*\)$/, ''), lines: [{ ...cue }], before: 1 }; units.push(speech); }
-      if (role === 'tone') wrap(`(${t})`, opts.G.W.paren).forEach((l, k) => speech.lines.push({ type: 'paren', text: l, tone: true, tag: k === 0 ? 'reaction' : undefined }));
-      else wrap(t, opts.G.W[e.type]).forEach((l, k) => speech.lines.push({ type: e.type, text: l, italic: !!e.cat, tag: k === 0 ? e.cat : undefined }));
+      if (role === 'tone') wrap(`(${t})`, opts.G.W.paren).forEach((l, k) => speech.lines.push({ type: 'paren', text: l, tone: true, cat: 'reaction', tag: k === 0 ? 'reaction' : undefined }));
+      else wrap(t, opts.G.W[e.type]).forEach((l, k) => speech.lines.push({ type: e.type, text: l, italic: !!e.cat, cat: e.cat, tag: k === 0 ? e.cat : undefined }));
       if (e.shot && speech.lines[n0]) speech.lines[n0].shot = e.shot;
       continue;
     }
@@ -100,11 +100,11 @@ function buildUnits(p, elements, opts) {
     }
     speech = null; cue = null;
     if (e.type === 'dialogue' || e.type === 'paren') {     // orphelin : traité comme action
-      units.push({ kind: 'action', lines: wrap(t, opts.G.W.action).map((text, k) => ({ type: 'action', text, italic: !!e.cat, tag: k === 0 ? e.cat : undefined, shot: k === 0 ? e.shot : undefined })), before: 1 });
+      units.push({ kind: 'action', lines: wrap(t, opts.G.W.action).map((text, k) => ({ type: 'action', text, italic: !!e.cat, cat: e.cat, tag: k === 0 ? e.cat : undefined, shot: k === 0 ? e.shot : undefined })), before: 1 });
       continue;
     }
     const type = ['scene', 'action', 'transition'].includes(e.type) ? e.type : 'action';
-    const u = { kind: type, lines: wrap(t, opts.G.W[type]).map(text => ({ type, text, bold: type === 'scene' && opts.boldHeadings, italic: !!e.cat, tag: undefined })), before: SPACE_BEFORE[type] };
+    const u = { kind: type, lines: wrap(t, opts.G.W[type]).map(text => ({ type, text, bold: type === 'scene' && opts.boldHeadings, italic: !!e.cat, cat: e.cat, tag: undefined })), before: SPACE_BEFORE[type] };
     if (e.cat && u.lines[0]) u.lines[0].tag = e.cat;
     if (e.cat === 'action' && e.who && u.lines[0]) u.lines[0].who = e.who;      // ACT d'un personnage : son nom sous le sigle
     if (e.shot && u.lines[0]) u.lines[0].shot = e.shot;

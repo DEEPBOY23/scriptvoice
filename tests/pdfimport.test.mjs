@@ -213,3 +213,15 @@ test('ACT d\'un personnage : prénom dans le PDF et dans le texte, relu à l\'ou
   const back = parseScript(txt, { characters: [] });
   assert.equal(back.elements.find(e => e.cat === 'action' && /téléphone/.test(e.text)).whoName, 'EMMA');
 });
+
+test('Mes couleurs : le PDF suit les couleurs choisies et revient toujours à l\'identique', async () => {
+  const src = sample();
+  const pdf = buildPDF(jsPDF, fonts, src, { titlePage: false, myColors: { act: '#ff3b30', react: '#f5f5f5', scene: '#0044cc', shot: '#00aa00', tone: '#aa00aa' } });
+  const rd = await readPdf(pdf.output('arraybuffer'));
+  const colorOf = (txt) => rd.pages.flatMap(pg => pg.items).find(i => i.s.includes(txt))?.color;
+  const act = src.elements.find(e => e.cat === 'action'), scene = src.elements.find(e => e.type === 'scene');
+  assert.notEqual(colorOf(act.text.split(' ')[0]), '#000000', 'ACT en couleur');
+  assert.notEqual(colorOf(scene.text.split(' ')[0].toUpperCase()), '#000000', 'en-tête en couleur');
+  const p = layoutToProject(rd);
+  assert.deepEqual(sig(p), sig(src));
+});

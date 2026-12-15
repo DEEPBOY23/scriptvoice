@@ -22,7 +22,21 @@ let fontsB64 = null;
 
 // ---------------------------------------------------------------------------
 // Thème
-function applyNameColors() { document.documentElement.style.setProperty('--cam', prefs.get('camColor', '#0f8b8d')); document.body.classList.toggle('names-color', prefs.get('colorNames', true)); document.body.classList.toggle('lines-color', prefs.get('colorLines', true)); }
+// « Mes couleurs » : null = couleur d'origine (qui suit le thème clair / sombre)
+const MY_COLORS = [
+  ['cam', 'Lignes Cam (caméra)', 'CAM — Travelling lent vers Marius'],
+  ['act', 'Actions (ACT)', 'Amandine coupe le micro de son téléphone.'],
+  ['react', 'Réactions (REACT)', 'Amandine souffle par le nez.'],
+  ['tone', 'Ton (avant une réplique)', '(sèche)'],
+  ['shot', 'Numéros de plan', '[9]'],
+  ['scene', 'En-têtes de scène', 'INT. SALON — NUIT'],
+];
+const myColors = () => ({ ...(prefs.get('myColors', {}) || {}), cam: prefs.get('camColor', '#0f8b8d') === '#0f8b8d' ? (prefs.get('myColors', {}) || {}).cam || null : prefs.get('camColor') });
+function applyMyColors() {
+  const c = myColors(), st = document.documentElement.style;
+  for (const [k] of MY_COLORS) if (k !== 'cam') { if (c[k]) st.setProperty('--c-' + k, c[k]); else st.removeProperty('--c-' + k); }
+}
+function applyNameColors() { applyMyColors(); document.documentElement.style.setProperty('--cam', myColors().cam || '#0f8b8d'); document.body.classList.toggle('names-color', prefs.get('colorNames', true)); document.body.classList.toggle('lines-color', prefs.get('colorLines', true)); }
 function applyTheme() {
   const t = prefs.get('theme', 'auto');
   if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
@@ -284,6 +298,32 @@ async function checkUpdate() {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
 setTimeout(checkUpdate, 4000);
 
+async function openColors() {
+  const before = JSON.stringify(prefs.get('myColors', {}) || {}), beforeCam = prefs.get('camColor', '#0f8b8d');
+  const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim() || '#888888';
+  const DEF = { cam: '#0f8b8d', act: css('--muted'), react: css('--muted'), tone: css('--ink2'), shot: css('--muted'), scene: css('--ink') };
+  const set = (k, v) => { const c = { ...(prefs.get('myColors', {}) || {}) }; if (v) c[k] = v; else delete c[k]; prefs.set('myColors', c); if (k === 'cam') prefs.set('camColor', v || '#0f8b8d'); applyNameColors(); draw(); };
+  const list = h('div.mc-list');
+  const draw = () => {
+    const c = myColors();
+    list.replaceChildren(...MY_COLORS.map(([k, label, sample]) => {
+      const cur = c[k];
+      const inp = h('input.mc-inp', { type: 'color', value: cur || DEF[k], 'aria-label': label, oninput: (e) => { const st = document.documentElement.style; if (k === 'cam') st.setProperty('--cam', e.target.value); else st.setProperty('--c-' + k, e.target.value); smp.style.color = e.target.value; }, onchange: (e) => set(k, e.target.value) });
+      const smp = h('span.mc-sample', { class: 'mc-' + k }, sample);
+      if (cur) smp.style.color = cur;
+      return h('div.mc-row', {}, inp, h('div.mc-txt', {}, h('b', {}, label), smp),
+        cur ? h('button.btn.small.ghost', { type: 'button', onclick: () => set(k, null) }, 'D\'origine') : h('span.small.muted.mc-def', {}, 'd\'origine'));
+    }));
+  };
+  draw();
+  const body = h('div.form', {},
+    h('p.small.muted', {}, 'Touchez une pastille pour choisir la couleur. Elle s\'applique à l\'écran et dans le PDF (une couleur trop pâle y est foncée automatiquement pour rester lisible sur le papier).'),
+    list,
+    h('button.btn.small', { type: 'button', onclick: () => { prefs.set('myColors', {}); prefs.set('camColor', '#0f8b8d'); applyNameColors(); draw(); toast('Couleurs d\'origine remises.'); } }, icon('undo', 14), h('span', {}, 'Tout remettre d\'origine')));
+  await modal('Mes couleurs', body, [{ label: 'Fermer', value: true, primary: true }]);
+  if (JSON.stringify(prefs.get('myColors', {}) || {}) !== before || prefs.get('camColor', '#0f8b8d') !== beforeCam) { if (P) renderTab?.(); }
+}
+
 async function openSettings() {
   const ai = aiConf();
   const prov = h('select.inp', { 'aria-label': 'Service d\'IA' }, Object.entries(PROVIDERS).map(([k, v]) => h('option', { value: k, selected: ai.provider === k }, v.label)));
@@ -307,6 +347,8 @@ async function openSettings() {
     h('h4', {}, 'Mise en page'),
     h('label.fld-l', {}, h('span', {}, 'Format de papier par défaut'), paper),
     aiBox,
+    h('h4', {}, 'Couleurs'),
+    h('button.btn.small', { type: 'button', onclick: () => openColors() }, icon('spark', 14), h('span', {}, 'Mes couleurs (Cam, ACT, REACT, plans, scènes)…')),
     h('h4', {}, 'Mise à jour'),
     h('div.upd-row', {}, h('span.small.muted', {}, `Version installée : ${appVersion() || '—'}`),
       h('button.btn.small', { type: 'button', onclick: () => updateApp() }, icon('sync', 14), h('span', {}, 'Mettre à jour l\'appli'))),
@@ -402,7 +444,7 @@ function renderWrite(c) {
     readMode ? null : h('button.btn.small.selbtn', { class: editor.selecting ? 'on' : '', title: 'Choisir des répliques pour les classer en action ou en réaction', onclick: (ev) => { editor.selectMode(!editor.selecting); ev.currentTarget.classList.toggle('on', editor.selecting); } }, icon('check', 14), h('span', {}, 'Sélectionner')),
     h('label.check.small.colorlines', { title: 'Chaque réplique dans la couleur de son personnage' }, h('input', { type: 'checkbox', checked: prefs.get('colorLines', true), onchange: (e) => { prefs.set('colorLines', e.target.checked); applyNameColors(); } }), h('span', {}, 'Répliques en couleur')),
     flagged ? h('button.btn.warn', { onclick: () => review.open() }, icon('flag', 16), h('span', {}, `${flagged} à vérifier`)) : null,
-    h('span.muted.dur', { title: 'Estimation indicative à partir des dialogues et des pauses' }, `≈ ${fmtDuration(estimateDuration(P))} · ${paginate(P, { paper: P.settings.paperSize }).pages.length} p.`));
+    h('span.muted.dur', { title: 'Temps de parole environ (répliques seulement : sans descriptions, ACT, REACT ni silences)' }, `≈ ${fmtDuration(estimateDuration(P))} · ${paginate(P, { paper: P.settings.paperSize }).pages.length} p.`));
   const side = sceneNav();
   if (readMode === 'source') {
     c.replaceChildren(h('div.write', {}, side, h('div.pagewrap', {}, head, sourceView())));
@@ -433,7 +475,7 @@ function sceneNav() {
     const sc = scenesOf(P);
     nav.replaceChildren(h('h4', {}, 'Scènes'), ...sc.map((s, i) => h('button.sn', { onclick: () => { if (s.id) { readMode = false; const r = document.querySelector(`.row[data-id="${s.id}"], .ar[data-id="${s.id}"]`); r?.scrollIntoView({ block: 'start', behavior: 'smooth' }); if (!readMode) editor.focus(s.id); } } },
       h('span.sn-n', {}, s.id ? String(sc.filter(x => x.id).indexOf(s) + 1) : '·'), h('span.sn-h', {}, s.heading || 'Scène sans en-tête'), h('span.sn-d', {}, fmtDuration(estimateDuration(P, P.elements.slice(s.start, s.end + 1)))))),
-    h('div.sn-total', {}, h('span', {}, 'Durée indicative'), h('b', {}, fmtDuration(estimateDuration(P)))));
+    h('div.sn-total', {}, h('span', {}, 'Temps de parole'), h('b', {}, '≈ ' + fmtDuration(estimateDuration(P)))));
   };
   fill();
   nav.refresh = fill;
@@ -910,7 +952,7 @@ function renderChars(c) {
     h('fieldset.fld-l', {}, h('legend', {}, 'Les prénoms de ce projet sont…'),
       h('div.seg.small', {}, ['provisoire', 'définitif'].map(k => h('button', { class: P.nameKind === k ? 'on' : '', onclick: () => { P.nameKind = k; change({}); renderTab(); } }, k === 'provisoire' ? 'Provisoires' : 'Définitifs')))),
     h('label.check', {}, h('input', { type: 'checkbox', checked: prefs.get('colorNames', true), onchange: (e) => { prefs.set('colorNames', e.target.checked); applyNameColors(); } }), h('span', {}, 'Afficher les noms en couleur à l\'écran')),
-    h('label.check', {}, h('input', { type: 'color', value: prefs.get('camColor', '#0f8b8d'), onchange: (e) => { prefs.set('camColor', e.target.value); applyNameColors(); } }), h('span', {}, 'Couleur des lignes Cam (caméra), à l\'écran et dans le PDF')),
+    h('button.btn.small', { type: 'button', onclick: () => openColors() }, icon('spark', 14), h('span', {}, 'Mes couleurs (Cam, ACT, REACT, plans, scènes)…')),
     h('p.muted.small', {}, 'Chaque personnage a un identifiant indépendant de son nom : renommer met à jour tout le scénario, et l\'ancien prénom reste reconnu à l\'oral.'),
     list, add));
 }
@@ -979,7 +1021,7 @@ function renderScenes(c) {
   const list = h('div.scenes', {}, sc.map((s, i) => sceneCard(s, i, sc, s.id ? String(++n) : '')));
   const addScene = () => { const e = el('scene', ''); P.elements.push(e); change({ structural: true }); renderTab(); setTimeout(() => document.querySelector('.scene-card:last-child .sc-lieu')?.focus(), 50); };
   c.replaceChildren(h('div.panel.scenes-panel', {},
-    h('div.panel-head', {}, h('h2', {}, 'Scènes'), h('span.muted', {}, `${n} scène${n > 1 ? 's' : ''} · ≈ ${fmtDuration(estimateDuration(P))} au total`)),
+    h('div.panel-head', {}, h('h2', {}, 'Scènes'), h('span.muted', {}, `${n} scène${n > 1 ? 's' : ''} · ≈ ${fmtDuration(estimateDuration(P))} de parole`)),
     h('p.sc-help', {}, 'Le plan de votre film : une scène = un lieu et un moment. Ici, vous changez l\'ordre des scènes, vous précisez où et quand elles se passent, et vous notez vos idées de mise en scène. Pour écrire le texte, touchez « Écrire ».'),
     sc.length ? list : h('div.lib-empty', {}, h('p', {}, 'Pas encore de scène.'), h('p.muted.small', {}, 'Ajoutez-en une, ou collez un script dans l\'onglet « Coller » : les scènes sont créées toutes seules.')),
     h('button.btn.primary.sc-add', { onclick: addScene }, icon('plus', 16), h('span', {}, 'Ajouter une scène')),
@@ -1008,7 +1050,7 @@ function renderExport(c) {
   const L = (P.settings.layout ||= {});
   L.title ||= {};
   const T = L.title;
-  const o = { paper: P.settings.paperSize || 'A4', titlePage: L.titlePage ?? true, includeNotes: false, sceneNumbers: L.sceneNumbers ?? false, colorNames: prefs.get('exportColor', false), tintLines: prefs.get('exportTint', false), version: prefs.get('scriptVersion', 'tech'), camColor: prefs.get('camColor', '#0f8b8d') };
+  const o = { paper: P.settings.paperSize || 'A4', titlePage: L.titlePage ?? true, includeNotes: false, sceneNumbers: L.sceneNumbers ?? false, colorNames: prefs.get('exportColor', false), tintLines: prefs.get('exportTint', false), version: prefs.get('scriptVersion', 'tech'), camColor: myColors().cam || '#0f8b8d', myColors: myColors() };
   if (!P.author && prefs.get('author', '')) P.author = prefs.get('author', '');
   const today = () => 'Le ' + new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
   // concept et signature : réglages gardés pour tous les épisodes (préférences de l'appareil)

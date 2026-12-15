@@ -168,13 +168,8 @@ export function estimateDuration(p, elements = p.elements) {
   for (const e of elements) {
     if (e.pending) continue;
     const words = (e.text || '').trim().split(/\s+/).filter(Boolean).length;
-    if (e.cat === 'action' || e.cat === 'reaction') continue;     // ACT et REACT : jeu des comédiens, pas compté dans la durée
-    if (e.type === 'dialogue') s += words / 2.6 + 0.4;
-    else if (e.type === 'action') s += Math.max(1, (e.text || '').length / 60) * 1.2;
-    else if (e.type === 'paren') {
-      const t = norm(e.text);
-      if (t.includes('long silence')) s += 4; else if (t.includes('un temps') || t.includes('silence')) s += 1.5;
-    }
+    // temps de parole uniquement : ni descriptions, ni ACT / REACT, ni Cam, ni silences (l'auteur ajoute sa marge)
+    if (e.type === 'dialogue' && !e.cat) s += words / 2.6 + 0.4;
   }
   return Math.round(s);
 }

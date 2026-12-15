@@ -69,12 +69,14 @@ test('ACT : le personnage qui fait l\'action est retenu', async () => {
   assert.equal(d.type, 'dialogue'); assert.ok(!('who' in d));
 });
 
-test('durée : ACT et REACT ne comptent pas', async () => {
+test('durée : seulement le temps de parole', async () => {
   const { estimateDuration, el } = await import('../app/js/model.js');
   const base = [el('character', '', { charId: 'a' }), el('dialogue', 'Tu comptes rester planté là toute la nuit ?')];
   const p = { characters: [], elements: base };
   const d0 = estimateDuration(p);
   p.elements = [...base, el('action', 'Dylan pose la boîte et s\'assoit en face de lui, sans un mot, très lentement.', { cat: 'action' }), el('character', '', { charId: 'a' }), el('dialogue', 'Il soupire longuement en regardant par la fenêtre.', { cat: 'reaction' })];
+  assert.equal(estimateDuration(p), d0);
+  p.elements = [el('scene', 'INT. SALON — NUIT'), el('action', 'La pièce est plongée dans la pénombre, longtemps, très longtemps, vraiment.'), el('cam', 'Travelling lent'), ...base, el('paren', 'un long silence')];
   assert.equal(estimateDuration(p), d0);
 });
 
