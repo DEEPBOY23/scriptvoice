@@ -123,7 +123,7 @@ export function toScriptText(p, version = 'tech') {
       continue;
     }
     if (e.type === 'cam') out.push('', shot(e) + 'CAM — ' + t);
-    else if (e.type === 'action') out.push('', shot(e) + (e.cat === 'action' ? 'ACT : ' : '') + t);
+    else if (e.type === 'action') { const who = e.cat === 'action' && (p.characters.find(c => c.id === e.who)?.name || e.whoName); out.push('', shot(e) + (e.cat === 'action' ? (who ? `ACT (${who.toUpperCase()}) : ` : 'ACT : ') : '') + t); }
     else out.push('', shot(e) + t);
   }
   return out.join('\n').replace(/^\n+/, '') + '\n';

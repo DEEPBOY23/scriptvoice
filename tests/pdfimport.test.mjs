@@ -194,3 +194,22 @@ test('Cam : PDF technique relu avec ses lignes Cam et ses n° de plan ; texte co
     ['scene', 'cam[7]', 'action/action', 'character[8]', 'paren', 'dialogue', 'cam[14 bis]']);
   assert.doesNotMatch(toScriptText(p, 'actors'), /CAM —/);
 });
+
+test('ACT d\'un personnage : prénom dans le PDF et dans le texte, relu à l\'ouverture', async () => {
+  const { toScriptText } = await import('../app/js/fountain.js');
+  const { parseScript } = await import('../app/js/scriptparse.js');
+  const src = sample();
+  const emma = src.characters.find(c => c.name.toUpperCase() === 'EMMA');
+  src.elements.find(e => e.id === 'x2').who = emma.id;
+  for (const opts of [{}, { colorNames: true }]) {
+    const pdf = await readPdf(buildPDF(jsPDF, fonts, src, { titlePage: true, ...opts }).output('arraybuffer'));
+    assert.ok(pdf.pages.some(pg => pg.items.some(i => i.s.trim() === 'EMMA' && i.size < 9)), 'prénom en petit sous ACT');
+    const p = layoutToProject(pdf);
+    assert.deepEqual(sig(p), sig(src), JSON.stringify(opts));          // rien d'autre n'a bougé
+    assert.equal(p.elements.find(e => e.cat === 'action' && /téléphone/.test(e.text)).whoName, 'EMMA');
+  }
+  const txt = toScriptText(src);
+  assert.match(txt, /ACT \(EMMA\) : Le téléphone sonne\./);
+  const back = parseScript(txt, { characters: [] });
+  assert.equal(back.elements.find(e => e.cat === 'action' && /téléphone/.test(e.text)).whoName, 'EMMA');
+});

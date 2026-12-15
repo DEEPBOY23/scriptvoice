@@ -127,7 +127,7 @@ export function layoutToProject(pdf, { title = '', collect = null } = {}) {
   let orphan = null;     // sigle ACT / REACT resté seul (sa ligne est passée à la page suivante)
   pages.forEach((p, pi) => {
     p.lines.forEach(l => {
-      if (l.smallOnly) { const m = l.smallText.match(/^(RE)?ACT$/); if (m) orphan = m[1] ? 'reaction' : 'action'; return; }
+      if (l.smallOnly) { const m = l.smallText.match(/^(RE)?ACT$/); if (m) orphan = m[1] ? 'reaction' : 'action'; else if (rows.at(-1)?.tag === 'action' && !rows.at(-1).actName && isUpper(l.smallText) && l.smallText.length <= 30) rows.at(-1).actName = l.smallText; return; }
       if (orphan && !l.tag && /^(RE)?ACT$/.test(l.smallText || '') === false) { l = { ...l, tag: orphan }; }
       orphan = null;
       let t = l.text;
@@ -218,6 +218,7 @@ export function layoutToProject(pdf, { title = '', collect = null } = {}) {
       if (k === 'action' && cur?.type === 'action' && !newPara && !r.tag) cur.text += ' ' + r.text;
       else { cur = el(k, r.text); els.push(cur); if (k === 'scene' || k === 'transition') { speaker = null; cur = null; } }
       if (r.tag && cur) cur.cat = r.tag;
+      if (r.tag === 'action' && r.actName && cur) cur.whoName = r.actName;
     }
     if (r.shot) { const tgt = els[before] || cur; if (tgt && !tgt.shot) tgt.shot = r.shot; }
     prevKind = k === 'action' && !newPara && prevKind === 'action' ? 'action' : k;

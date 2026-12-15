@@ -106,6 +106,7 @@ function buildUnits(p, elements, opts) {
     const type = ['scene', 'action', 'transition'].includes(e.type) ? e.type : 'action';
     const u = { kind: type, lines: wrap(t, opts.G.W[type]).map(text => ({ type, text, bold: type === 'scene' && opts.boldHeadings, italic: !!e.cat, tag: undefined })), before: SPACE_BEFORE[type] };
     if (e.cat && u.lines[0]) u.lines[0].tag = e.cat;
+    if (e.cat === 'action' && e.who && u.lines[0]) u.lines[0].who = e.who;      // ACT d'un personnage : son nom sous le sigle
     if (e.shot && u.lines[0]) u.lines[0].shot = e.shot;
     if (type === 'scene') { sceneNo++; u.sceneNo = opts.sceneNoOf?.[e.id] || sceneNo; u.id = e.id; u.lines[0].sceneNo = opts.sceneNumbers ? u.sceneNo : null; }
     units.push(u);

@@ -36,6 +36,9 @@ function clean(raw) {
   // ligne caméra : « CAM — … », « CAM : … »
   const cm = l.match(/^CAM\s*[—–:\-]\s*(\S.*)$/i);
   if (cm) return { l: cm[1].trim(), header, italic: false, mark: 'cam', shot };
+  // « ACT (AMANDINE) : … » ou « ACT · AMANDINE : … » : action de ce personnage
+  const aw = l.match(/^ACT\s*(?:\(\s*([^()]{1,30}?)\s*\)|[·•]\s*([^:：—–]{1,30}?))\s*[:：—–-]\s*(\S.*)$/);
+  if (aw) return { l: aw[3].trim(), header, italic: false, mark: 'action', actor: (aw[1] || aw[2]).trim(), shot };
   // sigles écrits devant la ligne : « ACT : … », « REACT : … », « [ACT] … »
   const mk = l.match(/^\[?\s*(ACT|REACT)\s*\]?\s*[:：—–-]?\s+(\S.*)$/);
   let mark = null;
@@ -136,7 +139,7 @@ function detectKinds(out, names) {
     const r = classifyLine(e.text, names, lastSpk);
     if (r.kind === 'cam') { out[k] = { ...e, type: 'cam' }; }
     else if (r.kind === 'react') { out.splice(k, 1, { ...e, type: 'character', name: r.name, ext: '', text: '' }, { ...e, id: e.id + 'r', type: 'dialogue', cat: 'reaction' }); k++; lastSpk = r.name; }
-    else if (r.kind === 'act') { e.cat = 'action'; }
+    else if (r.kind === 'act') { e.cat = 'action'; if (r.name) e.whoName = r.name; }
   }
 }
 
@@ -196,7 +199,7 @@ export function parseScript(text, project = { characters: [] }, { extra = [], ig
   const whoNow = () => { const last = out[out.length - 1]; if (!last || !['character', 'dialogue', 'paren'].includes(last.type)) return null; for (let k = out.length - 1; k >= 0; k--) if (out[k].type === 'character') return out[k].name; return null; };
   for (let i = 0; i < rows.length; i++) {
     if (i > 0) rowWho[i - 1] = rows[i - 1].l ? whoNow() : null;
-    const { l, header, italic, mark, shot } = rows[i];
+    const { l, header, italic, mark, shot, actor } = rows[i];
     if (shot) pendingShot = shot;
     if (!l || /^(-{3,}|\*{3,}|_{3,}|={3,})$/.test(l)) { speaker = null; const last = out[out.length - 1]; if (last) last.gap = true; continue; }
     if (/^personnages?\s*:/i.test(l)) continue;          // « Personnages : Lucas, Emma » : la liste, pas du texte
@@ -211,7 +214,7 @@ export function parseScript(text, project = { characters: [] }, { extra = [], ig
       }
       push(el('action', l, { cat: 'action' })); lastName = speaker = null; continue;
     }
-    if (mark === 'action' || (italic && !/^\(.*\)$/.test(l))) { push(el('action', l, { cat: 'action' })); lastName = speaker = null; continue; }
+    if (mark === 'action' || (italic && !/^\(.*\)$/.test(l))) { push(el('action', l, { cat: 'action', ...(actor ? { whoName: actor } : {}) })); lastName = speaker = null; continue; }
     // en-têtes de scène
     const sn = l.match(SCENE_NUM_RE);
     if (SCENE_RE.test(l) || sn) {
@@ -289,6 +292,12 @@ export function parseScript(text, project = { characters: [] }, { extra = [], ig
 export function materialize(parsed, project, addChar) {
   const created = [];
   const els = parsed.elements.map(e => {
+    if (e.type === 'action' && e.whoName) {                 // action attribuée à un personnage (ACT de …)
+      const { whoName, ...rest } = e;
+      let c = findCharacterByName(project, whoName);
+      if (!c) { c = addChar(whoName); if (c) created.push(c); }
+      return c && rest.cat === 'action' ? { ...rest, who: c.id } : rest;
+    }
     if (e.type !== 'character') return e;
     let c = findCharacterByName(project, e.name);
     if (!c) { c = addChar(e.name); if (c) created.push(c); }

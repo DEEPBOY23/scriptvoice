@@ -47,3 +47,24 @@ test('« plongée dans la pénombre » reste une description', () => {
   assert.equal(classifyLine('La pièce est plongée dans la pénombre.', [], null).kind, '');
   assert.equal(classifyLine('Plongée sur la ville.', [], null).kind, 'cam');
 });
+
+test('ACT : le personnage qui fait l\'action est retenu', async () => {
+  const { materialize } = await import('../app/js/scriptparse.js');
+  const { newProject, categorize, el } = await import('../app/js/model.js');
+  const p = newProject({ characters: [] });
+  const r = parseScript('INT. SALON — JOUR\n\nAMANDINE\nTu viens ?\n\nFLORE\nNon.\n\nAmandine prend son sac et sort.', p);
+  const act = r.elements.find(e => e.cat === 'action');
+  assert.equal(act.whoName.toUpperCase(), 'AMANDINE');
+  let n = 0; const { elements } = materialize(r, p, (name) => { const c = { id: 'c' + (++n), name }; p.characters.push(c); return c; });
+  const a2 = elements.find(e => e.cat === 'action');
+  assert.equal(p.characters.find(c => c.id === a2.who).name.toUpperCase(), 'AMANDINE');
+  assert.ok(!('whoName' in a2));
+  // une réplique passée en ACT garde son personnage ; repassée en réplique, on n'a plus de who
+  const q = newProject({ characters: [] }); q.characters.push({ id: 'k1', name: 'Flore' });
+  const d = el('dialogue', 'Elle hausse les épaules.');
+  q.elements.push(el('character', '', { charId: 'k1' }), d);
+  categorize(q, d.id, 'action');
+  assert.equal(d.who, 'k1');
+  categorize(q, d.id, null);
+  assert.equal(d.type, 'dialogue'); assert.ok(!('who' in d));
+});

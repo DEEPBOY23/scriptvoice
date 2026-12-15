@@ -254,6 +254,30 @@ async function importPdf(f) {
   } catch (e) { t?.classList.remove('show'); throw e; }
 }
 
+// ——— Mises à jour : version installée, version en ligne, relancer l'appli ———
+const appVersion = () => (document.querySelector('script[type=module][src*="main.js"]')?.src.match(/[?&]v=([^&]+)/) || [])[1] || '';
+async function onlineVersion() {
+  try { const t = await fetch('sw.js?check=' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? r.text() : ''); return (t.match(/const VERSION = 'sv-([^']+)'/) || [])[1] || ''; } catch { return ''; }
+}
+async function updateApp({ quiet = false } = {}) {
+  const now = appVersion(), on = await onlineVersion();
+  if (!on) { if (!quiet) toast('Pas de connexion : impossible de vérifier les mises à jour.', { kind: 'err' }); return; }
+  if (on === now) { if (!quiet) toast(`Tu as déjà la dernière version (${now}).`); return; }
+  toast(`Mise à jour vers la version ${on}…`, { ms: 8000 });
+  try { const reg = await navigator.serviceWorker?.getRegistration(); await reg?.update(); } catch {}
+  setTimeout(() => location.reload(), 400);
+}
+// Quand l'appli revient au premier plan : nouvelle version en ligne ? (au plus une fois toutes les 10 minutes)
+let lastCheck = 0;
+async function checkUpdate() {
+  if (Date.now() - lastCheck < 600000 || !navigator.onLine || !appVersion()) return;
+  lastCheck = Date.now();
+  const on = await onlineVersion();
+  if (on && on !== appVersion()) toast(`Nouvelle version ${on} disponible.`, { ms: 12000, action: { label: 'Mettre à jour', run: () => updateApp() } });
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
+setTimeout(checkUpdate, 4000);
+
 async function openSettings() {
   const ai = aiConf();
   const prov = h('select.inp', { 'aria-label': 'Service d\'IA' }, Object.entries(PROVIDERS).map(([k, v]) => h('option', { value: k, selected: ai.provider === k }, v.label)));
@@ -277,6 +301,10 @@ async function openSettings() {
     h('h4', {}, 'Mise en page'),
     h('label.fld-l', {}, h('span', {}, 'Format de papier par défaut'), paper),
     aiBox,
+    h('h4', {}, 'Mise à jour'),
+    h('div.upd-row', {}, h('span.small.muted', {}, `Version installée : ${appVersion() || '—'}`),
+      h('button.btn.small', { type: 'button', onclick: () => updateApp() }, icon('sync', 14), h('span', {}, 'Mettre à jour l\'appli'))),
+    h('p.small.muted', {}, 'Tes scénarios ne bougent pas : seule l\'appli est relancée, et les nouveautés s\'appliquent à tous tes projets, anciens compris.'),
     h('p.muted.small', {}, 'Stockage : ', h('span.storage', {}, '…')));
   navigator.storage?.estimate?.().then(e => { const n = body.querySelector('.storage'); if (n) n.textContent = `${(e.usage / 1e6).toFixed(1)} Mo utilisés sur cet appareil.`; });
   const r = await modal('Réglages', body, [{ label: 'Fermer', value: null }, { label: 'Enregistrer', primary: true, collect: () => ({ p: paper.value }) }]);
@@ -303,6 +331,15 @@ async function openProject(id, tab) {
     const p = await store.getProject(id);
     if (!p) { toast('Projet introuvable.'); return go('#/'); }
     p.settings = { ...defaultSettings(), ...(p.settings || {}), commands: { ...defaultSettings().commands, ...(p.settings?.commands || {}) } };
+    if (!p.actWho) {
+      const names = p.characters.map(c => c.name);
+      for (const e of p.elements) if (e.type === 'action' && e.cat === 'action' && !e.who) {
+        const r = classifyLine(e.text || '', names, null);
+        const c = r.kind === 'act' && r.name && findCharacterByName(p, r.name);
+        if (c) e.who = c.id;
+      }
+      p.actWho = 1;
+    }
     P = p;
     hist = { undo: [], redo: [], last: snap() };
     editor = createEditor({ getProject: () => P, version: () => prefs.get('scriptVersion', 'tech'), signature: () => prefs.get('signEnd', true) ? (prefs.get('author', '') || P.author || '') : '', change, onPasteScript: pasteIntoEditor, onFlag: (id) => review.open(id), onFocusType: markType });
@@ -418,7 +455,7 @@ function actorView() {
     if (!t) continue;
     if (e.type === 'character') cur = e.charId;
     else if (!['paren', 'dialogue'].includes(e.type)) cur = null;
-    const node = h('div.ar', { 'data-id': e.id, class: `a-${e.type}${e.cat ? ' cat-' + e.cat : ''}${cur && cur === hlChar && ['character', 'paren', 'dialogue'].includes(e.type) ? ' mine' : ''}` }, e.shot ? h('span.ar-shot', {}, `[${e.shot}]`) : null, e.type === 'cam' ? h('span.cam-ico', {}, icon('video', 14)) : null, e.cat ? h('span.cattag', { class: 'ct-' + e.cat }, e.cat === 'action' ? 'ACT' : 'REACT') : null, t);
+    const node = h('div.ar', { 'data-id': e.id, class: `a-${e.type}${e.cat ? ' cat-' + e.cat : ''}${(cur && cur === hlChar && ['character', 'paren', 'dialogue'].includes(e.type)) || (hlChar && e.type === 'action' && e.who === hlChar) ? ' mine' : ''}` }, e.shot ? h('span.ar-shot', {}, `[${e.shot}]`) : null, e.type === 'cam' ? h('span.cam-ico', {}, icon('video', 14)) : null, e.cat ? h('span.cattag', { class: 'ct-' + e.cat }, e.cat === 'action' ? 'ACT' : 'REACT') : null, t);
     if (e.type === 'character') { const cc = P.characters.find(c => c.id === e.charId); setCharColor(node, cc?.color, cc?.color2); }
     body.append(node);
   }
@@ -595,11 +632,27 @@ function analysisEditor(parsed, onChange) {
   const makeLine = (text, kind, name) => {
     if (kind === 'cam') return [el('cam', text)];
     if (kind === 'react' && name) return [el('character', '', { name, ext: '' }), el('dialogue', text, { cat: 'reaction' })];
-    return [el('action', text, kind === 'act' || kind === 'react' ? { cat: 'action' } : {})];
+    return [el('action', text, kind === 'act' || kind === 'react' ? { cat: 'action', ...(name ? { whoName: name } : {}) } : {})];
   };
   const kindSel = (cur, onSet) => {
     const sel = h('select.an-kind', { 'aria-label': 'Genre de la ligne', 'data-k': cur || 'desc' }, KINDS.map(([v, l]) => h('option', { value: v, selected: v === cur }, l)));
     sel.addEventListener('change', () => onSet(sel.value));
+    return sel;
+  };
+  // ACT : à qui est l'action (ou en faire une réplique)
+  const actPicker = (e, at) => {
+    const sel = h('select.inp.who-sel', { 'aria-label': 'À qui est cette action ?' },
+      h('option', { value: '', selected: !e.whoName }, 'Action (personne)'),
+      h('optgroup', { label: 'Action de' }, names().map(n => h('option', { value: 'a:' + n, selected: norm(n) === norm(e.whoName || '') }, n))),
+      h('optgroup', { label: 'En faire une réplique' }, names().map(n => h('option', { value: 'r:' + n }, '→ Réplique de ' + n))));
+    sel.addEventListener('change', () => {
+      const v = sel.value;
+      if (!v) delete e.whoName;
+      else if (v.startsWith('a:')) e.whoName = v.slice(2);
+      else els.splice(at, 1, el('character', '', { name: v.slice(2), ext: '' }), el('dialogue', e.text.replace(/\n/g, ' ')));
+      onChange();
+    });
+    if (e.whoName) setCharColor(sel, col(e.whoName) || findCharacterByName(P, e.whoName)?.color, findCharacterByName(P, e.whoName)?.color2);
     return sel;
   };
   // ✂ : couper une ligne en deux (après une phrase, ou là où est le curseur) ; la 2e partie devient une ligne à part
@@ -658,7 +711,7 @@ function analysisEditor(parsed, onChange) {
     if (e.type === 'action') {
       const at = k;
       const kind = e.cat === 'action' ? 'act' : '';
-      rows.push(h('div.an-action', { 'data-k': kind || 'desc' }, picker(null, (v) => { if (v) { els.splice(at, 1, el('character', '', { name: v, ext: '' }), el('dialogue', e.text.replace(/\n/g, ' '))); onChange(); } }, true),
+      rows.push(h('div.an-action', { 'data-k': kind || 'desc' }, kind === 'act' ? actPicker(e, at) : picker(null, (v) => { if (v) { els.splice(at, 1, el('character', '', { name: v, ext: '' }), el('dialogue', e.text.replace(/\n/g, ' '))); onChange(); } }, true),
         h('div.an-text.muted', {}, anEdit(e)),
         h('div.an-tools', {}, kindSel(kind, (v) => { els.splice(at, 1, ...makeLine(e.text, v, nameFor(e.text, at))); onChange(); }), cutBtn(e, () => at + 1), del(at, 1, 'cette ligne'))));
       continue;
@@ -832,7 +885,7 @@ function renderChars(c) {
       h('button.icon-btn', { title: 'Supprimer', 'aria-label': `Supprimer ${ch.name}`, onclick: async () => {
         if (counts[ch.id]) return toast(`${ch.name} a encore ${counts[ch.id]} réplique(s). Réattribuez-les d'abord.`);
         if (!(await confirmBox('Supprimer ce personnage ?', ch.name, 'Supprimer', true))) return;
-        P.characters = P.characters.filter(x => x.id !== ch.id); change({ structural: true }); renderTab();
+        P.characters = P.characters.filter(x => x.id !== ch.id); P.elements.forEach(x => { if (x.who === ch.id) delete x.who; }); change({ structural: true }); renderTab();
       } }, icon('trash', 18)));
     setCharColor(card, ch.color, ch.color2);
     list.append(card);

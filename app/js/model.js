@@ -446,7 +446,7 @@ export function categorize(p, elId, cat) {
   if (cat === 'action') {
     if (e.type === 'dialogue') {
       const b = blockOf(p, e.id);
-      if (b.speaker) e.was = b.speaker;
+      if (b.speaker) e.was = e.who = b.speaker;          // l'action reste celle de ce personnage
       const parens = els.slice(b.start, b.end).filter(x => x.type === 'paren').map(x => `(${x.text})`);
       if (parens.length) e.text = [...parens, e.text].join(' ');
       els.splice(b.start, b.end - b.start);
@@ -456,11 +456,12 @@ export function categorize(p, elId, cat) {
   } else if (cat === 'reaction' || cat == null) {
     if (e.type === 'action' && (cat === 'reaction' || e.cat === 'action')) {
       const i = els.indexOf(e);
-      const who = e.was || speakerAbove(p, i);
+      const who = e.who || e.was || speakerAbove(p, i);
       if (!who && cat === 'reaction') return false;           // personne à qui la donner
       if (who) { els.splice(i, 0, el('character', '', { charId: who })); e.type = 'dialogue'; }
       delete e.was;
     }
+    delete e.who;
     if (cat === 'reaction') e.cat = 'reaction'; else delete e.cat;
   }
   return JSON.stringify(e) !== before;

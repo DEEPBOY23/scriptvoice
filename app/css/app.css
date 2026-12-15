@@ -844,3 +844,10 @@ body.lines-color .row.spk.cat-reaction .fld, body.lines-color .row.spk.cg.cat-re
 /* Import PDF : bandeau au-dessus de la vérification */
 .paste-pdf { display: flex; gap: 10px; align-items: flex-start; margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); border: 1px solid var(--line2); font-size: 14px; line-height: 1.4; }
 .paste-pdf svg { flex: none; margin-top: 2px; }
+
+/* ACT attribué à un personnage : étiquette à sa couleur, touchable */
+button.cattag.act-who { cursor: pointer; }
+.row.has-who .cattag.act-who { color: var(--cc); border-color: color-mix(in srgb, var(--cc) 60%, transparent); background: color-mix(in srgb, var(--cc) 14%, var(--surface2)); }
+@media (hover:hover) { button.cattag.act-who:hover { filter: brightness(1.15); } }
+
+.upd-row { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }

@@ -156,9 +156,11 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
       if (onPasteScript(e, t)) ev.preventDefault();
     });
     const role = roles.get(e.id);
+    const who = e.type === 'action' && e.cat === 'action' && e.who ? P().characters.find(c => c.id === e.who) : null;
     const r = h('div.row', { class: `t-${e.type}${e.cat ? ' cat-' + e.cat : ''}${role ? ' react-' + role : ''}${e.type === 'character' && cueMute(e) ? ' cue-mute' : ''}${selected.has(e.id) ? ' picked' : ''}${e.pending ? ' pending' : ''}${flags.length ? ' flagged' : ''}`, 'data-id': e.id },
       h('span.tlabel', { 'aria-hidden': 'true' }, TYPE_SHORT[e.type]),
-      e.cat ? h('span.cattag', { class: 'ct-' + e.cat, title: e.cat === 'action' ? 'Action' : 'Réaction' }, e.cat === 'action' ? 'ACT' : 'REACT') : null,
+      e.cat === 'action' && e.type === 'action' ? h('button.cattag.act-who', { type: 'button', class: 'ct-action', title: 'À qui est cette action ? (toucher pour choisir)', onclick: (ev) => { ev.stopPropagation(); pickActor(e); } }, 'ACT', who ? h('span', {}, ' · ' + who.name.toUpperCase()) : null)
+        : e.cat ? h('span.cattag', { class: 'ct-' + e.cat, title: e.cat === 'action' ? 'Action' : 'Réaction' }, e.cat === 'action' ? 'ACT' : 'REACT') : null,
       (e.shot || carried.get(e.id)) ? h('button.shotno', { type: 'button', class: issues.has(e.id) ? 'warn' : '', title: issues.get(e.id) || 'Numéro de plan (toucher pour changer)', onclick: () => editShot(e) }, `[${e.shot || carried.get(e.id)}]`) : null,
       e.type === 'cam' ? h('span.cam-ico', { 'aria-hidden': 'true' }, icon('video', 15)) : null,
       role === 'tone' ? h('span.tone-p', { 'aria-hidden': 'true' }, '(') : null,
@@ -173,6 +175,7 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     );
     if (role === 'tone') { ta.classList.add('tone-f'); fitTone(ta); }
     if (e.type === 'character') { const c = P().characters.find(c => c.id === e.charId); if (c) setCharColor(r, c.color, c.color2); }
+    if (who) { setCharColor(r, who.color, who.color2); r.classList.add('spk', 'has-who'); }
     // réplique et indication : couleur de leur personnage (bande à gauche), pour voir qui dit quoi
     if (e.type === 'dialogue' || e.type === 'paren') {
       const els = P().elements; let k = els.indexOf(e) - 1;
@@ -563,6 +566,14 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     const msg = shotIssues(p.elements).get(e.id);
     if (msg) toast(msg + ' Rien n\'est renuméroté : à toi de voir.', { ms: 5000 });
   }
+  // ACT : choisir le personnage qui fait l'action
+  function pickActor(e) {
+    const p = P();
+    const t = String(e.text || '').replace(/\s+/g, ' ').trim();
+    actionSheet('À qui est cette action ?', t.length > 60 ? t.slice(0, 58) + '…' : t, [
+      ...p.characters.map(c => ({ label: c.name + (e.who === c.id ? ' ✓' : ''), icon: 'users', run: () => { e.who = c.id; change({}); render(); toast(`Action de ${c.name}.`); } })),
+      e.who ? { label: 'Personne en particulier', icon: 'x', run: () => { delete e.who; change({}); render(); toast('Action sans personnage.'); } } : null]);
+  }
   function quickMenu(id) {
     const p = P(), els = p.elements;
     let e = els.find(x => x.id === id); if (!e) return;
@@ -590,6 +601,7 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
       { label: 'Dupliquer ' + kind, icon: 'plus', run: () => { const nid = duplicateBlock(P(), e.id); if (nid) after('Copie ajoutée juste en dessous.', nid); } },
       { label: 'Copier le texte', icon: 'file', run: async () => { try { await navigator.clipboard.writeText(e.text || ''); toast('Texte copié.'); } catch { toast('Copie impossible ici.', { kind: 'err' }); } } },
       { label: orig.shot ? `Numéro de plan [${orig.shot}]…` : 'Numéro de plan…', icon: 'hash', run: () => editShot(orig) },
+      orig.type === 'action' && orig.cat === 'action' ? { label: 'À qui est cette action ?', icon: 'users', run: () => pickActor(orig) } : null,
       orig.type !== 'cam' && ['action', 'dialogue'].includes(orig.type) && !orig.cat ? { label: 'En faire une ligne Cam', icon: 'video', run: () => { setType(orig.id, 'cam'); } } : null,
       ['dialogue', 'action'].includes(e.type) ? { label: 'Plus d\'options…', icon: 'dots', run: () => openSheet(e.id) } : null,
       { label: 'Supprimer ' + kind, icon: 'trash', danger: true, run: () => { if (deleteBlock(P(), e.id)) after(({ dialogue: 'Réplique supprimée', action: 'Action supprimée', transition: 'Transition supprimée' }[e.type] || 'Ligne supprimée') + '. Annulable avec la flèche ↶.'); } },
