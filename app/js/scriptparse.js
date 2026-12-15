@@ -87,10 +87,55 @@ function lowCue(l) {
 const SPEECH_WORDS = /(^|[^\p{L}])(?:[jtm]['’]|y ?a\b|(?:je|tu|te|toi|moi|me|mon|ma|mes|ton|ta|tes|nous|vous|votre|vos|notre|nos|on|mec|hein|ouais|bah|ben|putain|merde|ok|okay|oui|non|salut|eh|ah|oh|man|wesh|frérot|gars|allez|viens|regarde|attends|écoute|ecoute|stp|svp)(?=$|[^\p{L}]))/iu;
 const looksSpoken = (l) => /[?!]/.test(l) || SPEECH_WORDS.test(l);
 function isStage(l, names) {
-  if (looksSpoken(l)) return false;
   const k = norm(l);
+  // « Marius soupire et regarde… » : le prénom puis un verbe, sans « ? » ni « ! » : c'est une action (pas « Marius, viens. »)
+  if (!/[?!]/.test(l) && !/[«"“—–]/.test(l) && /^\p{Lu}/u.test(l) && /[.…]$/.test(l) && names.some(n => { const x = nameKey(n); return x && k.startsWith(x + ' ') && /^\p{Ll}/u.test(l.slice(x.length).trim()); })) return true;
+  if (looksSpoken(l)) return false;
   if (names.some(n => { const x = nameKey(n); return x && (k.startsWith(x + ' ') || k.startsWith(x + ',')); })) return true;   // « MARIUS SORT SON ARME »
   return /^(il|elle|ils|elles|le|la|les|l['’]|un|une|des|du|soudain|plus tard|regard|silence|noir|temps|pause|on entend)\b/i.test(norm(l).replace(/’/g, "'")) && /[.…]$/.test(l);
+}
+
+// ——— Détection automatique, sur l'appareil, sans IA : CAM / REACT / ACT ———
+// Vocabulaire de tournage : une ligne qui en parle est une ligne Cam.
+const CAM_RE = /(^|[^\p{L}])(?:(?:très |tres )?gros plans?|plans? (?:large|larges|serré|serre|serrés|moyen|américain|americain|rapproché|rapproche|d['’]ensemble|séquence|sequence|fixe|poitrine|taille|subjectif|aérien|aerien|large)|insert|travellings?|slider|panoramique|pano|whip(?: pan)?|zoom|dézoom|dezoom|drone|steadicam|gimbal|caméra|camera|cam |contre-?plongée|contre-?plongee|plongée|plongee|focale|\d{2,3} ?mm|probe|macro|packshot|pack-shot|carton (?:de fin|final)|end ?card|champ[- ]contre-?champ|en amorce|cadrage|cadre serré|ralenti|slow[- ]?motion|time-?lapse|top shot|grand[- ]angle|téléobjectif|dolly|grue|caméra (?:à l['’]épaule|épaule)|handheld|pov|plan subjectif|over the shoulder|split screen|rack focus|bascule de point|mise au point)(?=$|[^\p{L}])/iu;
+// Verbes de réaction : le personnage réagit à ce qu'on vient de lui dire.
+const REACT_RE = /^(?:se fige|se crispe|se tend|se raidit|se tait|se mord la lèvre|se décompose|se decompose|sourit|souris|soupire|rougit|rit|ricane|pouffe|glousse|grimace|sursaute|recule|tressaille|blêmit|blemit|pâlit|palit|déglutit|deglutit|acquiesce|hésite|hesite|tique|frissonne|hausse (?:les|un) sourcils?|hausse les épaules|hausse les epaules|baisse les yeux|baisse la tête|lève les yeux|leve les yeux|roule des yeux|écarquille|ecarquille|cligne|détourne (?:le regard|les yeux)|detourne (?:le regard|les yeux)|fronce les sourcils|hoche la tête|hoche la tete|secoue la tête|secoue la tete|éclate (?:de rire|en sanglots)|eclate (?:de rire|en sanglots)|fond en larmes|marque (?:une|un) (?:pause|temps)|reste (?:silencieu|muet|bouche bée|figé|fige|sans voix|interdit|bloqué)|la regarde|le regarde|les regarde|le fixe|la fixe|le dévisage|la dévisage|n['’]en revient pas|lève un sourcil|serre les dents|serre la mâchoire|ferme les yeux|prend une inspiration|inspire|expire|avale sa salive|s['’]étrangle|s['’]etrangle|s['’]esclaffe|se renfrogne|se rembrunit|bougonne|lâche un soupir)\b/iu;
+const escRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// Sujet de la ligne : un personnage connu (« Amandine se fige. », « FLORE SOURIT. »), ou « Il / Elle » qui renvoie au dernier qui a parlé.
+function subjectOf(text, names, lastSpk) {
+  const t = text.trim();
+  for (const n of [...names].sort((a, b) => b.length - a.length)) { const m = t.match(new RegExp('^' + escRe(n) + '\\s+(.*)$', 'iu')); if (m) return { name: n, rest: m[1] }; }
+  const m = t.match(/^(?:il|elle)\s+(.*)$/iu);
+  if (m && lastSpk) return { name: lastSpk, rest: m[1], pron: true };
+  return null;
+}
+// Classe une ligne de description : 'cam' | 'react' | 'act' | '' (description simple)
+export function classifyLine(text, names = [], lastSpk = null) {
+  const t = (text || '').trim();
+  if (!t || /[?!]/.test(t) && !CAM_RE.test(t)) return { kind: '' };
+  if (CAM_RE.test(t)) return { kind: 'cam' };
+  const sub = subjectOf(t, names, lastSpk);
+  if (sub && REACT_RE.test(sub.rest) && t.split(/\s+/).length <= 14) return { kind: 'react', name: sub.name };
+  if (sub && !sub.pron) return { kind: 'act', name: sub.name };
+  return { kind: '' };
+}
+function detectKinds(out, names) {
+  let lastSpk = null;
+  for (let k = 0; k < out.length; k++) {
+    const e = out[k];
+    if (e.type === 'character') { lastSpk = e.name; continue; }
+    if (e.type === 'scene') { lastSpk = null; continue; }
+    if (e.type !== 'action' || e.cat) continue;               // ce que tu as marqué toi-même (ACT :, CAM —) n'est jamais changé
+    // plusieurs lignes de description à la suite : séparées si elles ne sont pas du même genre (Cam, réaction, action…)
+    const parts = e.text.split('\n').map(x => x.trim()).filter(Boolean);
+    if (parts.length > 1 && new Set(parts.map(x => classifyLine(x, names, lastSpk).kind)).size > 1) {
+      out.splice(k, 1, ...parts.map((x, j) => ({ ...e, id: e.id + (j ? 'p' + j : ''), text: x }))); k--; continue;
+    }
+    const r = classifyLine(e.text, names, lastSpk);
+    if (r.kind === 'cam') { out[k] = { ...e, type: 'cam' }; }
+    else if (r.kind === 'react') { out.splice(k, 1, { ...e, type: 'character', name: r.name, ext: '', text: '' }, { ...e, id: e.id + 'r', type: 'dialogue', cat: 'reaction' }); k++; lastSpk = r.name; }
+    else if (r.kind === 'act') { e.cat = 'action'; }
+  }
 }
 
 const isUpper = (s) => s === s.toUpperCase() && /[A-ZÀ-Þ]/.test(s);
@@ -225,6 +270,7 @@ export function parseScript(text, project = { characters: [] }, { extra = [], ig
     if (out[s0 - 1]?.type !== 'character' || out.slice(s0, k).some(e => e.type === 'paren')) continue;
     const [pe] = out.splice(k, 1); out.splice(s0, 0, pe);
   }
+  detectKinds(out, [...new Set([...out.filter(e => e.type === 'character').map(e => e.name), ...project.characters.map(c => c.name), ...extra])]);
   // une ligne de personnage sans rien derrière n'a pas de sens
   const elements = out.filter((e, k) => e.type !== 'character' || ['dialogue', 'paren'].includes(out[k + 1]?.type));
   const names = [];

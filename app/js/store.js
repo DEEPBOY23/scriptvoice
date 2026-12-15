@@ -32,8 +32,19 @@ function tx(store, mode, fn) {
 }
 const req = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 
+export const TRASH_DAYS = 30;
+
 export const store = {
-  async listProjects() { return tx('projects', 'readonly', s => req(s.getAll())).then(a => a.sort((x, y) => y.updatedAt - x.updatedAt)); },
+  async listProjects() { return tx('projects', 'readonly', s => req(s.getAll())).then(a => a.filter(p => !p.trashedAt).sort((x, y) => y.updatedAt - x.updatedAt)); },
+  // Corbeille : un script supprimé y reste 30 jours, puis il est effacé pour de bon
+  async listTrash() {
+    const all = await tx('projects', 'readonly', s => req(s.getAll()));
+    const out = [];
+    for (const p of all) if (p.trashedAt) { if (Date.now() - p.trashedAt > TRASH_DAYS * 864e5) await this.deleteProject(p); else out.push(p); }
+    return out.sort((x, y) => y.trashedAt - x.trashedAt);
+  },
+  async trashProject(p) { p.trashedAt = Date.now(); delete p.pinned; return this.putProject(p); },
+  async restoreProject(p) { delete p.trashedAt; return this.putProject(p); },
   async getProject(id) { return tx('projects', 'readonly', s => req(s.get(id))); },
   async putProject(p) { return tx('projects', 'readwrite', s => req(s.put(JSON.parse(JSON.stringify(p))))); },
   async deleteProject(p) {

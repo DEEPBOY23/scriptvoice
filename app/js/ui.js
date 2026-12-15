@@ -86,10 +86,11 @@ export function btn(label, onclick, { icon: ic, cls = '', title, disabled } = {}
 }
 
 let toastT;
-export function toast(msg, { kind = '', ms = 3200 } = {}) {
+export function toast(msg, { kind = '', ms = 3200, action = null } = {}) {
   let t = document.querySelector('.toast');
   if (!t) { t = h('div.toast', { role: 'status', 'aria-live': 'polite' }); document.body.append(t); }
   t.textContent = msg; t.className = 'toast show ' + kind;
+  if (action) { ms = Math.max(ms, 6000); t.append(h('button.toast-act', { onclick: () => { t.classList.remove('show'); action.run(); } }, action.label)); }
   clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms);
 }
 

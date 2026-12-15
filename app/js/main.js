@@ -1,13 +1,13 @@
 // SCRIPTVOICE — application (PWA, local-first, sans compte).
 import { h, icon, btn, toast, modal, confirmBox, fmtTime, fmtDate, download, slug, setCharColor, onLongPress, actionSheet } from './ui.js';
-import { store, prefs } from './store.js';
+import { store, TRASH_DAYS, prefs } from './store.js';
 import { newProject, addCharacter, renameCharacter, el, displayText, scenesOf, moveScene, estimateDuration, fmtDuration, uid, norm, TYPE_SHORT, defaultSettings, findCharacterByName, CHAR_COLORS, COLOR_PRESETS, GRADIENTS, insertTake, duplicateScene, deleteScene, forVersion, formatSceneHeading as formatSceneHeadingSafe } from './model.js';
 import { createEditor } from './editor.js';
 import { createReview, reviewItems } from './review.js';
 import { toFountain, fromFountain, toScriptText } from './fountain.js';
 import { paginate } from './paginate.js';
 import { openPaste } from './pastegame.js';
-import { parseScript, materialize } from './scriptparse.js';
+import { parseScript, materialize, classifyLine } from './scriptparse.js';
 import { aiConf, setAiConf, aiReady, aiFormat, aiTest, PROVIDERS } from './ai.js';
 import { photoStrip, pickPhotos } from './photos.js';
 import { ideaBtn } from './ideas.js';
@@ -99,6 +99,7 @@ const go = (hash) => { if (location.hash !== hash) location.hash = hash; else ro
 // Accueil : bibliothèque
 async function renderHome() {
   document.title = 'SCRIPTVOICE';
+  const trash = await store.listTrash();
   const list = (await store.listProjects()).sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));   // épinglés en haut
   const q = h('input.inp.search', { type: 'search', placeholder: 'Rechercher un titre, un personnage, une réplique…', 'aria-label': 'Rechercher' });
   const grid = h('div.lib');
@@ -117,6 +118,7 @@ async function renderHome() {
         h('h1', {}, 'Scénarios'),
         h('div.home-actions', {}, btn('Nouveau projet', newProjectDialog, { icon: 'plus', cls: 'primary' }), btn('Synchroniser', () => syncDialog({ onReceive: importFile }), { icon: 'sync' }), btn('Ouvrir un fichier', () => file.click(), { icon: 'upload' }), file)),
       q, grid,
+      trash.length ? h('button.btn.ghost.trash-btn', { onclick: () => trashDialog(trash) }, icon('trash', 16), h('span', {}, `Corbeille (${trash.length})`)) : null,
       h('p.foot', {}, 'Données stockées sur cet appareil uniquement · aucun compte · aucune télémétrie')));
   fill();
 }
@@ -125,6 +127,7 @@ function card(p) {
   const sc = scenesOf(p).filter(s => s.id).length;
   const c = h('a.card', { href: `#/p/${p.id}/write`, class: p.pinned ? 'pinned' : '' },
     p.pinned ? h('span.card-pin', { title: 'Épinglé', 'aria-label': 'Épinglé' }, icon('pin', 14)) : null,
+    h('button.card-more', { type: 'button', title: 'Épingler, mettre à la corbeille…', 'aria-label': 'Plus d\'actions', onclick: (ev) => { ev.preventDefault(); ev.stopPropagation(); cardMenu(p); } }, icon('dots', 18)),
     h('div.card-page', { 'aria-hidden': 'true' }, p.elements.slice(0, 7).map(e => h('div', { class: 'mini-' + e.type }, displayText(p, e).slice(0, 40)))),
     h('div.card-body', {},
       h('h3', {}, p.title || 'Sans titre'),
@@ -133,6 +136,20 @@ function card(p) {
   // appui long (ou clic droit) : épingler / supprimer
   onLongPress(c, () => cardMenu(p));
   return c;
+}
+
+async function trashDialog(items) {
+  const days = (p) => Math.max(1, TRASH_DAYS - Math.floor((Date.now() - p.trashedAt) / 864e5));
+  const box = h('div.trash-list');
+  const fill = () => box.replaceChildren(...(items.length ? items.map(p => h('div.trash-row', {},
+    h('div.trash-txt', {}, h('b', {}, p.title || 'Sans titre'), h('small.muted', {}, `supprimé ${fmtDate(p.trashedAt)} · effacé dans ${days(p)} jour${days(p) > 1 ? 's' : ''}`)),
+    h('button.btn.small', { onclick: async () => { await store.restoreProject(p); items.splice(items.indexOf(p), 1); fill(); toast(`« ${p.title} » est revenu dans vos scénarios.`); renderHome(); } }, icon('undo', 14), h('span', {}, 'Restaurer')),
+    h('button.btn.small.danger', { onclick: async () => {
+      if (!(await confirmBox('Effacer pour de bon ?', `« ${p.title || 'Sans titre'} » sera effacé de cet appareil. Impossible de le récupérer ensuite.`, 'Effacer définitivement', true))) return;
+      await store.deleteProject(p); items.splice(items.indexOf(p), 1); fill(); renderHome();
+    } }, icon('trash', 14), h('span', {}, 'Effacer')))) : [h('p.muted', {}, 'La corbeille est vide.')]));
+  fill();
+  await modal('Corbeille', h('div', {}, h('p.small.muted', {}, `Les scripts supprimés restent ici ${TRASH_DAYS} jours, puis sont effacés automatiquement.`), box), [{ label: 'Fermer', value: null, primary: true }]);
 }
 
 function cardMenu(p) {
@@ -144,10 +161,9 @@ function cardMenu(p) {
       toast(p.pinned ? `« ${p.title} » est épinglé en haut.` : `« ${p.title} » n'est plus épinglé.`);
       renderHome();
     } },
-    { label: 'Supprimer le script', icon: 'trash', danger: true, run: async () => {
-      if (!(await confirmBox('Supprimer ce script ?', `« ${p.title || 'Sans titre'} » sera effacé de cet appareil, pour de bon (pas de corbeille). Si vous voulez le garder quelque part, faites d'abord « Synchroniser → Envoyer » ou un export PDF.`, 'Supprimer définitivement', true))) return;
-      await store.deleteProject(p);
-      toast(`« ${p.title} » supprimé.`);
+    { label: 'Mettre à la corbeille', icon: 'trash', danger: true, run: async () => {
+      await store.trashProject(p);
+      toast(`« ${p.title || 'Sans titre'} » est dans la corbeille (30 jours).`, { action: { label: 'Annuler', run: async () => { await store.restoreProject(p); renderHome(); } } });
       renderHome();
     } },
   ]);
@@ -530,6 +546,23 @@ function paintNames(back, text, names, col, nl = true) {
   back.replaceChildren(...out);
 }
 // Analyse modifiable : pour chaque réplique, on choisit qui parle ; une action peut devenir une réplique et inversement.
+// Texte modifiable dans la vérification « Qui parle ? » (sans relancer l'affichage)
+function anEdit(obj, cls = 'span') {
+  const t = h(cls + '.an-edit', { contenteditable: 'plaintext-only', spellcheck: true, 'aria-label': 'Modifier le texte' }, obj.text);
+  t.addEventListener('input', () => { obj.text = t.textContent.replace(/\s+/g, ' ').trim(); });
+  const mark = () => { const sel = window.getSelection(); if (sel?.rangeCount && t.contains(sel.anchorNode)) { const r = document.createRange(); r.selectNodeContents(t); r.setEnd(sel.anchorNode, sel.anchorOffset); anEdit.last = { obj, at: r.toString().length }; } };
+  ['keyup', 'pointerup', 'input', 'focus'].forEach(k => t.addEventListener(k, () => setTimeout(mark)));
+  t.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); t.blur(); } });
+  return t;
+}
+// Garde la position de défilement pendant un réaffichage (sinon la page remonte tout en haut)
+function keepScroll(node, fn) {
+  const saved = [];
+  for (let n = node; n; n = n.parentElement) if (n.scrollTop) saved.push([n, n.scrollTop]);
+  const se = document.scrollingElement; if (se && se.scrollTop) saved.push([se, se.scrollTop]);
+  fn();
+  for (const [n, y] of saved) n.scrollTop = y;
+}
 function analysisEditor(parsed, onChange) {
   const col = previewColor(parsed);
   const names = () => [...new Set([...parsed.names, ...P.characters.map(c => c.name)].map(n => findCharacterByName(P, n)?.name || n.toUpperCase()))];
@@ -549,27 +582,81 @@ function analysisEditor(parsed, onChange) {
   };
   const els = parsed.elements;
   const rows = [];
+  // ✕ : retirer une ligne (réplique entière, action, scène…) avant d'ajouter au scénario
+  const del = (at, n, what) => h('button.an-del', { type: 'button', title: 'Supprimer ' + what, 'aria-label': 'Supprimer ' + what, onclick: () => { els.splice(at, n); onChange(); toast('Ligne supprimée.'); } }, icon('trash', 15));
+  // ——— Genre d'une ligne (détecté sur l'appareil, corrigeable d'un toucher) ———
+  const KINDS = [['', 'Description'], ['act', 'ACT'], ['react', 'REACT'], ['cam', 'CAM']];
+  const speakerBefore = (at) => { for (let i = at - 1; i >= 0; i--) { if (els[i].type === 'character') return els[i].name; if (els[i].type === 'scene') break; } return null; };
+  const nameFor = (text, at) => classifyLine(text, names(), speakerBefore(at)).name || speakerBefore(at) || names()[0] || null;
+  const makeLine = (text, kind, name) => {
+    if (kind === 'cam') return [el('cam', text)];
+    if (kind === 'react' && name) return [el('character', '', { name, ext: '' }), el('dialogue', text, { cat: 'reaction' })];
+    return [el('action', text, kind === 'act' || kind === 'react' ? { cat: 'action' } : {})];
+  };
+  const kindSel = (cur, onSet) => {
+    const sel = h('select.an-kind', { 'aria-label': 'Genre de la ligne', 'data-k': cur || 'desc' }, KINDS.map(([v, l]) => h('option', { value: v, selected: v === cur }, l)));
+    sel.addEventListener('change', () => onSet(sel.value));
+    return sel;
+  };
+  // ✂ : couper une ligne en deux (après une phrase, ou là où est le curseur) ; la 2e partie devient une ligne à part
+  const sentences = (t) => (t.match(/[^.!?…]+(?:[.!?…]+[»"”)]*|$)\s*/g) || [t]).map(x => x.trim()).filter(Boolean);
+  const cutBtn = (obj, after) => h('button.an-del.an-cut', { type: 'button', title: 'Couper en deux', 'aria-label': 'Couper en deux', onclick: () => {
+    const parts = sentences(obj.text);
+    const opts = [];
+    const caret = anEdit.last && anEdit.last.obj === obj ? anEdit.last.at : -1;
+    if (caret > 0 && caret < obj.text.length) opts.push({ label: 'Couper là où est le curseur', icon: 'scissors', run: () => doCut(obj.text.slice(0, caret).trim(), obj.text.slice(caret).trim()) });
+    for (let i = 1; i < parts.length && opts.length < 7; i++) {
+      const a = parts.slice(0, i).join(' '), b = parts.slice(i).join(' ');
+      opts.push({ label: `Après « ${a.length > 38 ? '…' + a.slice(-36) : a} »`, icon: 'scissors', run: () => doCut(a, b) });
+    }
+    if (!opts.length) return toast('Une seule phrase : touchez le texte, placez le curseur où couper, puis ✂.');
+    function doCut(a, b) {
+      if (!a || !b) return;
+      obj.text = a;
+      const at = after();
+      const r = classifyLine(b, names(), speakerBefore(at));
+      els.splice(at, 0, ...makeLine(b, r.kind, r.name || speakerBefore(at)));
+      onChange(); toast('Ligne coupée en deux : vérifiez le genre de la 2e partie.');
+    }
+    actionSheet('Couper en deux', 'La 2e partie devient une ligne à part.', opts);
+  } }, icon('scissors', 15));
   for (let k = 0; k < els.length; k++) {
     const e = els[k];
-    if (e.type === 'scene') { rows.push(h('div.an-scene', {}, e.text.toUpperCase())); continue; }
-    if (e.type === 'transition') { rows.push(h('div.an-trans.muted', {}, e.text.toUpperCase())); continue; }
+    if (e.type === 'cam') {
+      const at = k;
+      rows.push(h('div.an-action.an-cam', {}, h('span.an-camlbl', {}, icon('video', 15), 'Caméra'), h('div.an-text', {}, anEdit(e)),
+        h('div.an-tools', {}, kindSel('cam', (v) => { els.splice(at, 1, ...makeLine(e.text, v, nameFor(e.text, at))); onChange(); }), cutBtn(e, () => at + 1), del(at, 1, 'cette ligne'))));
+      continue;
+    }
+    if (e.type === 'scene') { rows.push(h('div.an-scene.an-line', {}, h('span.an-grow', {}, anEdit(e)), del(k, 1, 'cette scène'))); continue; }
+    if (e.type === 'transition') { rows.push(h('div.an-trans.muted.an-line', {}, h('span.an-grow', {}, anEdit(e)), del(k, 1, 'cette transition'))); continue; }
     if (e.type === 'character') {
       let j = k + 1; const body = [];
       while (els[j] && (els[j].type === 'dialogue' || els[j].type === 'paren')) { body.push(els[j]); j++; }
       const at = k, n = j - k;
+      const lastD = body.filter(b => b.type === 'dialogue').pop();
+      const isReact = body.length === 1 && lastD?.cat === 'reaction';
       const row = h('div.an-reply', {},
         picker(e.name, (v) => {
           if (v == null) els.splice(at, n, el('action', body.filter(b => b.type === 'dialogue').map(b => b.text).join(' ')));
           else e.name = v;
           onChange();
         }),
-        h('div.an-text', {}, body.map(b => b.type === 'paren' ? h('i.muted', {}, `(${b.text}) `) : h('span', {}, b.text + ' '))));
+        h('div.an-text', {}, body.map(b => b.type === 'paren' ? h('i.muted.an-paren', {}, '(', anEdit(b), ') ') : anEdit(b))),
+        h('div.an-tools', {},
+          isReact ? kindSel('react', (v) => { if (v === 'react') return; els.splice(at, n, ...makeLine(lastD.text, v, e.name)); onChange(); }) : null,
+          lastD ? cutBtn(lastD, () => at + n) : null,
+          del(at, n, 'cette réplique')));
+      if (isReact) row.classList.add('an-isreact');
       setCharColor(row, col(e.name) || findCharacterByName(P, e.name)?.color, findCharacterByName(P, e.name)?.color2);
       rows.push(row); k = j - 1; continue;
     }
     if (e.type === 'action') {
       const at = k;
-      rows.push(h('div.an-action', {}, picker(null, (v) => { if (v) { els.splice(at, 1, el('character', '', { name: v, ext: '' }), el('dialogue', e.text.replace(/\n/g, ' '))); onChange(); } }, true), h('div.an-text.muted', {}, e.text)));
+      const kind = e.cat === 'action' ? 'act' : '';
+      rows.push(h('div.an-action', { 'data-k': kind || 'desc' }, picker(null, (v) => { if (v) { els.splice(at, 1, el('character', '', { name: v, ext: '' }), el('dialogue', e.text.replace(/\n/g, ' '))); onChange(); } }, true),
+        h('div.an-text.muted', {}, anEdit(e)),
+        h('div.an-tools', {}, kindSel(kind, (v) => { els.splice(at, 1, ...makeLine(e.text, v, nameFor(e.text, at))); onChange(); }), cutBtn(e, () => at + 1), del(at, 1, 'cette ligne'))));
       continue;
     }
   }
@@ -642,8 +729,8 @@ function renderPaste(c) {
         chips,
         h('p.small.muted', {}, parsed.names.length ? '✕ si ce n\'est pas un personnage · « + Nom » s\'il en manque un (puis l\'analyse se relance).' : 'Ajoutez les noms à la main, ou utilisez le jeu « Qui parle ? » ou l\'IA.')),
       parsed.elements.length ? h('div.an-box', {},
-        h('div.an-head', {}, h('b', {}, 'Qui parle ?'), h('span.small.muted', {}, ' Changez le personnage d\'une réplique, ou transformez une ligne en action / en réplique.')),
-        analysisEditor(parsed, () => { recount(parsed); show(); })) : null,
+        h('div.an-head', {}, h('b', {}, 'Qui parle ?'), h('span.small.muted', {}, ' Touchez un texte pour le corriger. Changez le personnage d\'une réplique, ou transformez une ligne en action / en réplique.')),
+        analysisEditor(parsed, () => keepScroll(res, () => { recount(parsed); show(); }))) : null,
       h('label.fld-l', {}, h('span', {}, 'Ajouter'), target),
       h('div.paste-btns', {},
         h('button.btn.primary', { disabled: !parsed.elements.length, onclick: add }, icon('plus', 16), h('span', {}, 'Ajouter au scénario')),
@@ -800,15 +887,16 @@ function sceneCard(s, i, sc, num) {
       h('button.btn.small', { disabled: i === 0, title: 'Déplacer avant la scène précédente', onclick: () => { moveScene(P, i, i - 1); change({ structural: true }); renderTab(); } }, icon('up', 14), h('span', {}, 'Avant')),
       h('button.btn.small', { disabled: i === sc.length - 1, title: 'Déplacer après la scène suivante', onclick: () => { moveScene(P, i, i + 1); change({ structural: true }); renderTab(); } }, icon('down', 14), h('span', {}, 'Après')),
       h('button.btn.small.ghost-danger', { onclick: del }, icon('trash', 14), h('span', {}, 'Supprimer'))));
-  // appui long (ou clic droit) sur la carte : écrire, dupliquer, supprimer
-  onLongPress(card, () => {
-    card.classList.add('lp-hold'); setTimeout(() => card.classList.remove('lp-hold'), 400);
+  // appui long (ou clic droit, ou bouton ⋯) sur la carte : écrire, dupliquer, supprimer
+  const menu = () => {
     actionSheet(num ? `Scène ${num}` : 'Début du scénario', s.heading, [
       { label: 'Écrire dans cette scène', icon: 'pen', run: writeIt },
       s.id ? { label: 'Dupliquer la scène', icon: 'plus', run: () => { const nid = duplicateScene(P, s.id); if (!nid) return; change({ structural: true }); renderTab(); toast('Scène dupliquée (la copie est juste après).'); setTimeout(() => document.querySelectorAll('.scene-card')[i + 1]?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60); } } : null,
       { label: 'Supprimer la scène', icon: 'trash', danger: true, run: del },
     ]);
-  }, { skip: (e) => !!e.target.closest('input, select, textarea, button, summary, a, .photos') });
+  };
+  card.querySelector('.sc-top').append(h('button.card-more.sc-more', { type: 'button', title: 'Écrire, dupliquer, supprimer…', 'aria-label': 'Plus d\'actions', onclick: menu }, icon('dots', 18)));
+  onLongPress(card, () => { card.classList.add('lp-hold'); setTimeout(() => card.classList.remove('lp-hold'), 400); menu(); }, { skip: (e) => !!e.target.closest('input, select, textarea, button, summary, a, .photos') });
   return card;
 }
 function renderScenes(c) {

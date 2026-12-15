@@ -165,6 +165,7 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
       ta,
       role === 'tone' ? h('span.tone-p', { 'aria-hidden': 'true' }, ')') : null,
       e.type === 'dialogue' || e.type === 'action' ? rowBar(e, ta) : null,
+      h('button.row-more', { type: 'button', title: 'Plus d\'actions', 'aria-label': 'Plus d\'actions', tabindex: -1, onclick: (ev) => { ev.stopPropagation(); quickMenu(e.id); } }, icon('dots', 16)),
       flags.length ? h('button.flagbtn', { title: flags.map(f => f.msg).join('\n'), 'aria-label': 'Passage à vérifier', onclick: () => onFlag?.(e.id) }, icon('flag', 14)) : null,
       e.pending ? h('span.pendacts', {},
         h('button.mini.ok', { title: 'Accepter la suggestion', 'aria-label': 'Accepter', onclick: () => { e.pending = false; (e.flags || []).forEach(f => f.resolved = true); change({ structural: true }); render(); } }, icon('check', 14)),

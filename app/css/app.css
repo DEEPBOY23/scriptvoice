@@ -784,3 +784,59 @@ body.lines-color .row.spk.cat-reaction .fld, body.lines-color .row.spk.cg.cat-re
 .lib .card { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; position: relative; }
 .card-pin { position: absolute; top: 8px; right: 8px; z-index: 1; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--accent, #c2185b); color: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
 .card.pinned { outline: 2px solid color-mix(in srgb, var(--accent, #c2185b) 55%, transparent); outline-offset: -2px; }
+
+/* Coller → « Qui parle ? » : textes modifiables */
+.an-edit { display: inline; outline: none; border-radius: 4px; padding: 1px 2px; margin-right: 4px; box-shadow: inset 0 -1px 0 var(--line2); cursor: text; -webkit-user-select: text; user-select: text; }
+.an-edit:focus { background: var(--accent-soft); box-shadow: inset 0 -2px 0 var(--accent); }
+.an-text .an-paren .an-edit { margin-right: 0; }
+
+.an-del { flex: none; align-self: flex-start; margin-left: auto; width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; color: var(--ink3, #888); cursor: pointer; }
+.an-del:hover, .an-del:active { background: var(--accent-soft); color: var(--accent); }
+.an-line { display: flex; align-items: flex-start; gap: 6px; }
+.an-grow { flex: 1; min-width: 0; }
+.an-scene .an-edit { text-transform: uppercase; }
+.an-reply, .an-action { grid-template-columns: 170px 1fr auto; }
+@media (max-width: 600px) {
+  .an-reply, .an-action { grid-template-columns: 1fr auto; }
+  .an-reply > .an-text, .an-action > .an-text { grid-column: 1 / -1; grid-row: 2; }
+}
+
+/* Corbeille */
+.toast-act { margin-left: 12px; border: 0; background: transparent; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; pointer-events: auto; }
+.toast:has(.toast-act) { pointer-events: auto; }
+.trash-btn { margin: 18px auto 0; display: flex; }
+.trash-list { display: grid; gap: 8px; margin-top: 10px; max-height: 55vh; overflow: auto; }
+.trash-row { display: flex; align-items: center; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
+.trash-txt { flex: 1; min-width: 0; display: grid; }
+.trash-txt b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 600px) { .trash-row { flex-wrap: wrap; } .trash-txt { flex-basis: 100%; } }
+/* Coller → genre de ligne (CAM / ACT / REACT), couper en deux */
+.an-tools { display: flex; align-items: center; gap: 2px; justify-self: end; }
+.an-reply > .an-tools, .an-action > .an-tools { grid-column: 3; grid-row: 1; }
+.an-kind { appearance: none; -webkit-appearance: none; border: 0; border-radius: 999px; padding: 4px 10px; font: 700 11px/1.4 system-ui, sans-serif; letter-spacing: .04em; text-transform: uppercase; cursor: pointer; background: var(--line); color: var(--ink2, inherit); max-width: 150px; }
+.an-kind[data-k="act"] { background: color-mix(in srgb, #7a5cff 22%, transparent); color: #7a5cff; }
+.an-kind[data-k="react"] { background: color-mix(in srgb, #e0a54a 26%, transparent); color: #b47a16; }
+.an-kind[data-k="cam"] { background: color-mix(in srgb, var(--cam) 22%, transparent); color: var(--cam); }
+.an-cam { border-left: 4px solid var(--cam) !important; }
+.an-camlbl { display: inline-flex; align-items: center; gap: 6px; color: var(--cam); font-weight: 700; font-size: 13px; padding-top: 6px; }
+.an-cam .an-text { color: var(--cam); font-variant: small-caps; font-weight: 600; }
+.an-action[data-k="act"] .an-text { font-style: italic; color: inherit; }
+.an-isreact .an-text { font-style: italic; }
+@media (max-width: 600px) {
+  .an-reply > .an-tools, .an-action > .an-tools { grid-column: 2; grid-row: 1; }
+}
+
+/* Bouton ⋯ : l'équivalent de l'appui long à la souris (ordinateur) */
+.card-more { width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--bg) 80%, transparent); color: var(--ink); cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,.18); }
+.card-more:hover { background: var(--accent-soft); color: var(--accent); }
+.lib .card > .card-more { position: absolute; top: 8px; right: 8px; z-index: 2; }
+.lib .card > .card-pin { right: auto; left: 8px; }
+.sc-top { position: relative; }
+.sc-more { margin-left: auto; flex: none; box-shadow: none; background: transparent; }
+.row-more { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .row-more { display: grid; place-items: center; position: absolute; right: -40px; top: 0; width: 28px; height: 28px; border: 0; border-radius: 8px; background: transparent; color: var(--ink3, #999); cursor: pointer; opacity: 0; transition: opacity .12s; }
+  .row:hover > .row-more, .row:focus-within > .row-more { opacity: 1; }
+  .row-more:hover { background: var(--accent-soft); color: var(--accent); }
+  .script.selecting .row-more { display: none; }
+}
