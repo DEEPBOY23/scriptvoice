@@ -655,8 +655,11 @@ function keepScroll(node, fn) {
   const saved = [];
   for (let n = node; n; n = n.parentElement) if (n.scrollTop) saved.push([n, n.scrollTop]);
   const se = document.scrollingElement; if (se && se.scrollTop) saved.push([se, se.scrollTop]);
+  // listes qui défilent à l'intérieur (ex. les lignes de « Coller ») : redessinées, on les remet au même endroit
+  const inner = [...node.querySelectorAll('.an-list')].map(n => n.scrollTop);
   fn();
   for (const [n, y] of saved) n.scrollTop = y;
+  node.querySelectorAll('.an-list').forEach((n, i) => { if (inner[i]) n.scrollTop = inner[i]; });
 }
 function analysisEditor(parsed, onChange) {
   const col = previewColor(parsed);
