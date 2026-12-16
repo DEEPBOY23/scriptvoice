@@ -500,11 +500,10 @@ function actorView() {
   const list = forVersion(P.elements, prefs.get('scriptVersion', 'tech')).filter(e => !e.pending);
   const roles = reactRoles(list);
   // prénom suivi seulement de réactions muettes : pas affiché seul, il va sur la ligne de la réaction
-  const muteCue = (k) => { let j = k + 1, n = 0; while (['dialogue', 'paren'].includes(list[j]?.type)) { if (roles.get(list[j].id) !== 'mute') return false; n++; j++; } return n > 0; };
   for (const [k, e] of list.entries()) {
     const t = displayText(P, e);
     if (!t && e.type !== 'character') continue;
-    if (e.type === 'character') { cur = e.charId; if (muteCue(k) || !t) continue; }
+    if (e.type === 'character') { cur = e.charId; if (!t) continue; }
     else if (!['paren', 'dialogue'].includes(e.type)) cur = null;
     const node = h('div.ar', { 'data-id': e.id, class: `a-${e.type}${e.cat ? ' cat-' + e.cat : ''}${(cur && cur === hlChar && ['character', 'paren', 'dialogue'].includes(e.type)) || (hlChar && e.type === 'action' && e.who === hlChar) ? ' mine' : ''}` }, e.shot ? h('span.ar-shot', {}, `[${e.shot}]`) : null, e.type === 'cam' ? h('span.cam-ico', {}, icon('video', 14)) : null, e.cat ? h('span.cattag', { class: 'ct-' + e.cat }, e.cat === 'action' ? 'ACT' : 'REACT') : null, t);
     if (e.type === 'character') { const cc = P.characters.find(c => c.id === e.charId); setCharColor(node, cc?.color, cc?.color2); }
@@ -1050,7 +1049,7 @@ function renderExport(c) {
   const L = (P.settings.layout ||= {});
   L.title ||= {};
   const T = L.title;
-  const o = { paper: P.settings.paperSize || 'A4', titlePage: L.titlePage ?? true, includeNotes: false, sceneNumbers: L.sceneNumbers ?? false, colorNames: prefs.get('exportColor', false), tintLines: prefs.get('exportTint', false), version: prefs.get('scriptVersion', 'tech'), camColor: myColors().cam || '#0f8b8d', myColors: myColors() };
+  const o = { paper: P.settings.paperSize || 'A4', titlePage: L.titlePage ?? true, includeNotes: false, sceneNumbers: L.sceneNumbers ?? false, colorNames: prefs.get('exportColor', false), tintLines: prefs.get('exportTint', false), tintAct: prefs.get('exportTintAct', false), tintReact: prefs.get('exportTintReact', false), tintAlpha: prefs.get('exportTintAlpha', 0.2), version: prefs.get('scriptVersion', 'tech'), camColor: myColors().cam || '#0f8b8d', myColors: myColors() };
   if (!P.author && prefs.get('author', '')) P.author = prefs.get('author', '');
   const today = () => 'Le ' + new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
   // concept et signature : réglages gardés pour tous les épisodes (préférences de l'appareil)
@@ -1137,7 +1136,14 @@ function renderExport(c) {
     } }, icon('camera', 14), h('span', {}, 'Ajouter un logo ou une photo')));
   drawLogo();
 
-  const tint = h('label.check', { hidden: !o.colorNames }, h('input', { type: 'checkbox', checked: o.tintLines, onchange: (e) => { o.tintLines = e.target.checked; prefs.set('exportTint', o.tintLines); upd(); } }), h('span', {}, 'Surligner aussi les répliques dans la couleur du personnage'));
+  const anyTint = () => o.tintLines || o.tintAct || o.tintReact;
+  const alphaOut = h('span.small.muted', {}, Math.round(o.tintAlpha * 100) + ' %');
+  const alpha = h('label.ex-alpha', { hidden: !anyTint() }, h('span.small', {}, 'Intensité du surlignage'),
+    h('input', { type: 'range', min: 5, max: 60, step: 5, value: Math.round(o.tintAlpha * 100), oninput: (e) => { o.tintAlpha = +e.target.value / 100; alphaOut.textContent = e.target.value + ' %'; }, onchange: () => { prefs.set('exportTintAlpha', o.tintAlpha); upd(); } }), alphaOut);
+  const tchk = (key, pref, label) => h('label.check', {}, h('input', { type: 'checkbox', checked: o[key], onchange: (e) => { o[key] = e.target.checked; prefs.set(pref, o[key]); alpha.hidden = !anyTint(); upd(); } }), h('span', {}, label));
+  const tint = h('div.ex-tint', { hidden: !o.colorNames },
+    h('p.small.muted', {}, 'Les prénoms sont toujours en couleur, y compris devant les ACT et les REACT. Surligner en plus :'),
+    tchk('tintLines', 'exportTint', 'Les répliques'), tchk('tintAct', 'exportTintAct', 'Toutes les ACT'), tchk('tintReact', 'exportTintReact', 'Toutes les REACT'), alpha);
 
   c.replaceChildren(h('div.panel.export', {},
     h('h2', {}, 'Export PDF'),

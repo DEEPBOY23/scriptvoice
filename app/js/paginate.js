@@ -73,6 +73,11 @@ function buildUnits(p, elements, opts) {
   let speech = null, cue = null;     // cue : le prénom, imprimé seulement si une vraie réplique suit
   let sceneNo = 0;
   const roles = reactRoles(elements);
+  // ACT / REACT d'un personnage : son prénom en tête de ligne (comme à l'écran), compté dans la coupe des lignes
+  const named = (t, id, W) => {
+    const nm = id && (p.characters || []).find(c => c.id === id)?.name?.trim().toUpperCase();
+    return nm ? wrap(nm + ' ' + t, W).map((text, k) => ({ text, owner: id, lead: k === 0 ? nm.length : undefined })) : wrap(t, W).map(text => ({ text }));
+  };
   for (const e of elements) {
     const t = displayText(p, e);
     if (e.type === 'character') {
@@ -83,7 +88,7 @@ function buildUnits(p, elements, opts) {
       const role = roles.get(e.id);
       if (role === 'mute') {          // réaction muette : comme une action, à sa place
         speech = null;
-        units.push({ kind: 'action', lines: wrap(t, opts.G.W.action).map((text, k) => ({ type: 'action', text, italic: true, cat: 'reaction', tag: k === 0 ? 'reaction' : undefined, who: k === 0 ? cue.charId : undefined, shot: k === 0 ? e.shot || cue.shot : undefined })), before: 1 });
+        units.push({ kind: 'action', lines: named(t, cue.charId, opts.G.W.action).map((l, k) => ({ type: 'action', ...l, italic: true, cat: 'reaction', tag: k === 0 ? 'reaction' : undefined, who: k === 0 ? cue.charId : undefined, shot: k === 0 ? e.shot || cue.shot : undefined })), before: 1 });
         continue;
       }
       const n0 = speech ? speech.lines.length : 1;
@@ -104,9 +109,10 @@ function buildUnits(p, elements, opts) {
       continue;
     }
     const type = ['scene', 'action', 'transition'].includes(e.type) ? e.type : 'action';
-    const u = { kind: type, lines: wrap(t, opts.G.W[type]).map(text => ({ type, text, bold: type === 'scene' && opts.boldHeadings, italic: !!e.cat, cat: e.cat, tag: undefined })), before: SPACE_BEFORE[type] };
+    const actor = e.cat === 'action' && type === 'action' ? e.who : null;
+    const u = { kind: type, lines: (actor ? named(t, actor, opts.G.W[type]) : wrap(t, opts.G.W[type]).map(text => ({ text }))).map(l => ({ type, ...l, bold: type === 'scene' && opts.boldHeadings, italic: !!e.cat, cat: e.cat, tag: undefined })), before: SPACE_BEFORE[type] };
     if (e.cat && u.lines[0]) u.lines[0].tag = e.cat;
-    if (e.cat === 'action' && e.who && u.lines[0]) u.lines[0].who = e.who;      // ACT d'un personnage : son nom sous le sigle
+    if (actor && u.lines[0]) u.lines[0].who = actor;      // ACT d'un personnage : son prénom en tête de ligne
     if (e.shot && u.lines[0]) u.lines[0].shot = e.shot;
     if (type === 'scene') { sceneNo++; u.sceneNo = opts.sceneNoOf?.[e.id] || sceneNo; u.id = e.id; u.lines[0].sceneNo = opts.sceneNumbers ? u.sceneNo : null; }
     units.push(u);

@@ -80,8 +80,9 @@ test('categorize : action / réaction / réplique, en italique', async () => {
   assert.ok(m.categorize(p, non, 'reaction'));
   assert.equal(p.elements[4].cat, 'reaction');
   const lines = paginate(p, {}).pages.flatMap(pg => pg.lines);
-  assert.ok(lines.find(l => l.text === 'Il sort son arme.').italic);
-  assert.ok(lines.find(l => l.text === 'Non.').italic);
+  assert.ok(lines.find(l => l.text === 'DYLAN Il sort son arme.')?.lead === 5);     // prénom en tête de ligne
+  assert.ok(lines.find(l => l.text === 'DYLAN Il sort son arme.').italic);
+  assert.ok(lines.find(l => l.text.endsWith('Non.')).italic);
   assert.ok(!lines.find(l => l.text === 'Passe la sauce.').italic);
   // redevenir une réplique : le personnage d'origine revient
   assert.ok(m.categorize(p, arme, null));

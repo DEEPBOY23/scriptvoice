@@ -25,6 +25,9 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
     boldHeadings = true,
     colorNames = false,         // version couleur : noms des personnages dans leur couleur (dégradé possible)
     tintLines = false,          // + répliques surlignées dans la couleur du personnage
+    tintAct = false,            // + lignes ACT surlignées (couleur de qui fait l'action)
+    tintReact = false,          // + lignes REACT surlignées (couleur de qui réagit)
+    tintAlpha = 0.2,            // force du surlignage (0,1 léger … 0,6 fort)
     tags = true,                // sigles « ACT » / « REACT » dans la marge
     version = 'tech',           // 'tech' (tout) ou 'actors' (sans les lignes Cam)
     camColor = '#0f8b8d',       // couleur des lignes Cam
@@ -33,7 +36,8 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
   } = opts;
   const L = layout || {}, T = L.title || {};
   const ink2For = Object.fromEntries((p.characters || []).filter(c => c.color2).map(c => [c.id, hexToRgb(readableOn(c.color2, '#ffffff', 3.2))]));
-  const tintFor = Object.fromEntries((p.characters || []).map(c => [c.id, hexToRgb(c.color || '#cccccc').map(v => Math.round(v + (255 - v) * 0.8))]));
+  const tintFor = Object.fromEntries((p.characters || []).map(c => [c.id, hexToRgb(c.color || '#cccccc').map(v => Math.round(v + (255 - v) * (1 - Math.min(0.8, Math.max(0.05, +tintAlpha || 0.2)))))]));
+  const greyTint = [128, 128, 128].map(v => Math.round(v + (255 - v) * (1 - Math.min(0.8, Math.max(0.05, +tintAlpha || 0.2)))));
   // couleur lisible sur papier blanc (un personnage « blanc » sort en gris foncé)
   // couleurs choisies, foncées si trop pâles pour le papier
   const mine = Object.fromEntries(Object.entries(myColors || {}).filter(([k, v]) => v && k !== 'cam').map(([k, v]) => [k, hexToRgb(readableOn(v, '#ffffff', 3.2))]));
@@ -107,8 +111,12 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
       if (ln.type === 'blank' || !ln.text) return;
       let tinted = false;
       const colored = colorNames && ln.type === 'character' && inkFor[ln.charId];
-      if (colorNames && tintLines && speaker && tintFor[speaker] && ['dialogue', 'paren'].includes(ln.type) && !ln.italic && !ln.tone) {
-        doc.setFillColor(...tintFor[speaker]);
+      // surlignage, au choix : répliques, ACT, REACT (chacun à la couleur de qui le porte ; ACT sans personnage : gris)
+      const own = ln.owner || (['dialogue', 'paren'].includes(ln.type) ? speaker : null);
+      const want = ln.cat === 'action' ? tintAct : ln.cat === 'reaction' ? tintReact : tintLines && ['dialogue', 'paren'].includes(ln.type);
+      const hl = want && (own && tintFor[own] ? tintFor[own] : ln.cat ? greyTint : null);
+      if (colorNames && hl) {
+        doc.setFillColor(...hl);
         doc.rect(lineX(ln) - 0.05, G.top + row * G.line + 0.01, ln.text.length * CW + 0.1, G.line, 'F');
       }
       doc.setFont('CourierPrime', style(ln.bold || colored, ln.italic));
@@ -123,23 +131,25 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
         else if (ln.cat === 'reaction' && mine.react) { doc.setTextColor(...mine.react); tinted = true; }
         if (ln.type === 'scene' && mine.scene) { doc.setTextColor(...mine.scene); tinted = true; }
         if (ln.type === 'cam') doc.setTextColor(...hexToRgb(camColor));  // ligne Cam : couleur à part
-        doc.text(ln.text, lineX(ln), at(row));
+        if (ln.lead) {     // prénom en tête de ligne ACT / REACT : droit, en gras, à sa couleur en version couleur
+          const own = ln.owner && inkFor[ln.owner];
+          doc.setFont('CourierPrime', 'bold');
+          doc.setTextColor(...(colorNames && own ? own : [0, 0, 0]));
+          doc.text(ln.text.slice(0, ln.lead), lineX(ln), at(row));
+          doc.setFont('CourierPrime', style(ln.bold, ln.italic));
+          doc.setTextColor(...((ln.cat === 'action' ? mine.act : ln.cat === 'reaction' ? mine.react : null) || [0, 0, 0]));
+          doc.text(ln.text.slice(ln.lead + 1), lineX(ln) + (ln.lead + 1) * CW, at(row));
+        } else doc.text(ln.text, lineX(ln), at(row));
       }
       if (colored || tinted || ln.tone || ln.type === 'cam') doc.setTextColor(0, 0, 0);
       if (ln.shot) {     // numéro de plan « [7] » dans la marge gauche
         doc.setFont('CourierPrime', 'bold'); doc.setFontSize(Math.min(10, FS)); doc.setTextColor(...(mine.shot || [60, 60, 60]));
-        doc.text(`[${ln.shot}]`, G.left - 0.42, at(row), { align: 'right' });
+        doc.text(`[${ln.shot}]`, G.left - (ln.tag && tags && lineX(ln) - G.left < 0.4 ? 0.5 : 0.42), at(row), { align: 'right' });   // recule un peu devant « REACT »
         doc.setFontSize(FS); doc.setTextColor(0, 0, 0);
       }
       if (ln.tag && tags) {     // sigle « ACT » / « REACT » juste à gauche du texte
         doc.setFont('CourierPrime', 'bold'); doc.setFontSize(7 * FS / 12); doc.setTextColor(110, 110, 110);
         doc.text(ln.tag === 'action' ? 'ACT' : 'REACT', lineX(ln) - 0.12, at(row) - 0.02, { align: 'right' });
-        const who = ln.who && (p.characters || []).find(c => c.id === ln.who);
-        if (who) {     // à qui est l'action : prénom sous « ACT », à sa couleur en version couleur
-          doc.setFontSize(6.5 * FS / 12);
-          if (colorNames && inkFor[who.id]) doc.setTextColor(...inkFor[who.id]);
-          doc.text(who.name.toUpperCase(), lineX(ln) - 0.12, at(row) + 0.1, { align: 'right' });
-        }
         doc.setFontSize(FS); doc.setTextColor(0, 0, 0);
       }
       if (ln.sceneNo) {

@@ -882,3 +882,11 @@ button.cattag.act-who { cursor: pointer; }
 .mc-cam { color: var(--cam); font-variant: small-caps; font-weight: 700; } .mc-act, .mc-react { color: var(--c-act, var(--muted)); font-style: italic; } .mc-react { color: var(--c-react, var(--muted)); }
 .mc-tone { color: var(--c-tone, var(--ink2)); } .mc-shot { color: var(--c-shot, var(--muted)); font-weight: 600; } .mc-scene { color: var(--c-scene, var(--ink)); font-weight: 700; }
 .mc-def { padding: 0 6px; }
+
+/* export : intensité du surlignage */
+.ex-alpha { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.ex-alpha[hidden] { display: none; }
+.ex-alpha input[type=range] { flex: 1; max-width: 220px; accent-color: var(--accent, currentColor); }
+.ex-tint { display: grid; gap: 6px; margin-top: 4px; }
+.ex-tint[hidden] { display: none; }
+.ex-tint > p { margin: 0; }

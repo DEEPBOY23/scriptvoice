@@ -96,7 +96,7 @@ test('PDF sans copie, tout en majuscules, noms en couleur : actions ACT gardées
   assert.deepEqual(col, want);
 });
 
-test('REACT : ton « (sèche) » sous le prénom, réaction muette comme une action, prénom seul caché', async () => {
+test('REACT : ton « (sèche) » sous le prénom, réaction muette comme une action, prénom en tête de ligne', async () => {
   const { paginate } = await import('../app/js/paginate.js');
   const { el, addCharacter, newProject, reactRoles } = await import('../app/js/model.js');
   const fonts = { regular: font('CourierPrime-Regular.ttf'), bold: font('CourierPrime-Bold.ttf'), italic: font('CourierPrime-Italic.ttf') };
@@ -113,7 +113,7 @@ test('REACT : ton « (sèche) » sous le prénom, réaction muette comme une act
   const lines = paginate(p, {}).pages.flatMap(pg => pg.lines).filter(l => l.type !== 'blank');
   assert.deepEqual(lines.map(l => `${l.type}:${l.text}`), [
     'scene:INT. SALON — NUIT', 'character:FLORE', 'dialogue:Encore ?', 'character:AMANDINE', 'paren:(sèche)', 'dialogue:Mon amour, non.',
-    'action:Amandine jette son téléphone dans les coussins.', 'action:Flore se fige.', 'character:AMANDINE (OFF)', 'dialogue:Tu dis rien ?']);
+    'action:Amandine jette son téléphone dans les coussins.', 'action:FLORE Flore se fige.', 'character:AMANDINE (OFF)', 'dialogue:Tu dis rien ?']);
   // relu depuis le PDF (sans la copie cachée) : tout revient, ton et réaction muette compris
   for (const tags of [true, false]) {
     const back = layoutToProject(await readPdf(buildPDF(jsPDF, fonts, p, { titlePage: false, tags }).output('arraybuffer')));
@@ -203,7 +203,7 @@ test('ACT d\'un personnage : prénom dans le PDF et dans le texte, relu à l\'ou
   src.elements.find(e => e.id === 'x2').who = emma.id;
   for (const opts of [{}, { colorNames: true }]) {
     const pdf = await readPdf(buildPDF(jsPDF, fonts, src, { titlePage: true, ...opts }).output('arraybuffer'));
-    assert.ok(pdf.pages.some(pg => pg.items.some(i => i.s.trim() === 'EMMA' && i.size < 9)), 'prénom en petit sous ACT');
+    assert.ok(pdf.pages.some(pg => pg.items.some(i => i.s.trim() === 'EMMA' && i.size >= 9)), 'prénom en tête de la ligne ACT');
     const p = layoutToProject(pdf);
     assert.deepEqual(sig(p), sig(src), JSON.stringify(opts));          // rien d'autre n'a bougé
     assert.equal(p.elements.find(e => e.cat === 'action' && /téléphone/.test(e.text)).whoName, 'EMMA');
@@ -224,4 +224,15 @@ test('Mes couleurs : le PDF suit les couleurs choisies et revient toujours à l\
   assert.notEqual(colorOf(scene.text.split(' ')[0].toUpperCase()), '#000000', 'en-tête en couleur');
   const p = layoutToProject(rd);
   assert.deepEqual(sig(p), sig(src));
+});
+
+test('surlignage : répliques / ACT / REACT au choix, intensité réglable, sans toucher au texte', async () => {
+  const src = sample();
+  const base = { titlePage: false, colorNames: true };
+  assert.notEqual(buildPDF(jsPDF, fonts, src, base).output(), buildPDF(jsPDF, fonts, src, { ...base, tintAct: true }).output());   // ACT surlignées
+  const mk = (a) => buildPDF(jsPDF, fonts, src, { ...base, tintLines: true, tintAct: true, tintReact: true, tintAlpha: a });
+  const [light, strong] = [mk(0.1), mk(0.5)];
+  assert.notEqual(light.output(), strong.output());                       // le fond change
+  const [a, b] = await Promise.all([light, strong].map(d => readPdf(d.output('arraybuffer'))));
+  assert.deepEqual(sig(layoutToProject(a)), sig(layoutToProject(b)));     // le texte, lui, ne bouge pas
 });

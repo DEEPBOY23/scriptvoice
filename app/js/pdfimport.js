@@ -89,13 +89,17 @@ function toLines(page, body) {
     let shot = null;
     if (main.length > 1 && /^\[[^\]]{1,12}\]$/.test(main[0].s.trim())) { shot = main[0].s.trim().slice(1, -1).trim(); main = main.slice(1); }
     const tag = small.map(i => i.s.trim()).find(s => /^(RE)?ACT$/.test(s));
+    // ACT / REACT d'un personnage : le prénom est posé à part, en tête de ligne
+    let lead = null; const x0 = main[0]?.x;
+    { const ne = main.filter(i => i.s.trim());     // prénom (gras, droit) suivi du texte (italique) : deux morceaux de polices différentes
+      if (ne.length > 1 && (tag || ne[0].font !== ne[1].font) && /^[A-ZÀ-ÝŒ][A-ZÀ-ÝŒ'’ -]{0,29}$/.test(ne[0].s.trim())) { lead = ne[0].s.trim(); main = main.slice(main.indexOf(ne[0]) + 1); } }
     let s = '', end = null;
     for (const i of main) {
       if (end != null && i.x - end > body * 0.3 && !s.endsWith(' ')) s += ' ';
       s += i.s; end = i.x + (i.w || i.s.length * body * 0.6);
     }
-    return { y: l.y, x: main[0]?.x ?? l.items[0].x, end: end ?? 0, text: s.replace(/\s+/g, ' ').trim(), smallOnly: !main.length, smallText: small.map(i => i.s).join(' ').trim(),
-      tag: tag === 'ACT' ? 'action' : tag === 'REACT' ? 'reaction' : null, font: main[0]?.font, size: main[0]?.size || body,
+    return { y: l.y, x: x0 ?? main[0]?.x ?? l.items[0].x, end: end ?? 0, text: s.replace(/\s+/g, ' ').trim(), smallOnly: !main.length, smallText: small.map(i => i.s).join(' ').trim(),
+      tag: tag === 'ACT' ? 'action' : tag === 'REACT' ? 'reaction' : null, lead, ...(lead && tag === 'ACT' ? { actName: lead } : {}), font: main[0]?.font, size: main[0]?.size || body,
       shot, color: main[0]?.color, color2: main.length > 1 && main.at(-1).color !== main[0].color ? main.at(-1).color : null };
   }).filter(l => l.text || l.smallOnly);
 }
@@ -205,7 +209,7 @@ export function layoutToProject(pdf, { title = '', collect = null } = {}) {
       cur.text += ' ' + r.text; k = 'dialogue';                   // suite d'une réaction muette sur plusieurs lignes
     } else if (k === 'action' && r.tag === 'reaction' && lastSpk) {
       // réaction muette (affichée comme une action) : rendue au personnage nommé dedans, sinon au dernier qui a parlé
-      const named = p.characters.find(c => new RegExp('^' + c.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i').test(r.text)) || lastSpk;
+      const named = (r.lead && p.characters.find(c => c.name.toUpperCase() === r.lead)) || p.characters.find(c => new RegExp('^' + c.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i').test(r.text)) || lastSpk;
       if (!(speaker && speaker.base === named.name && els.at(-1)?.type === 'dialogue')) els.push(el('character', '', { charId: named.id }));
       cur = el('dialogue', r.text, { cat: 'reaction' }); els.push(cur);
       speaker = { base: named.name }; k = 'dialogue';

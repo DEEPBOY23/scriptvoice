@@ -159,7 +159,7 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     const who = e.type === 'action' && e.cat === 'action' && e.who ? P().characters.find(c => c.id === e.who) : null;
     const reactor = role === 'mute' ? cueChar(e) : null;
     const inl = who || reactor;            // prénom posé au début de la ligne, à sa couleur
-    const r = h('div.row', { class: `t-${e.type}${e.cat ? ' cat-' + e.cat : ''}${role ? ' react-' + role : ''}${e.type === 'character' && cueMute(e) ? ' cue-mute' : ''}${selected.has(e.id) ? ' picked' : ''}${e.pending ? ' pending' : ''}${flags.length ? ' flagged' : ''}`, 'data-id': e.id },
+    const r = h('div.row', { class: `t-${e.type}${e.cat ? ' cat-' + e.cat : ''}${role ? ' react-' + role : ''}${selected.has(e.id) ? ' picked' : ''}${e.pending ? ' pending' : ''}${flags.length ? ' flagged' : ''}`, 'data-id': e.id },
       h('span.tlabel', { 'aria-hidden': 'true' }, TYPE_SHORT[e.type]),
       e.cat === 'action' && e.type === 'action' ? h('button.cattag.act-who', { type: 'button', class: 'ct-action', title: 'À qui est cette action ? (toucher pour choisir)', onclick: (ev) => { ev.stopPropagation(); pickActor(e); } }, 'ACT')
         : e.cat ? h('span.cattag', { class: 'ct-' + e.cat, title: e.cat === 'action' ? 'Action' : 'Réaction' }, e.cat === 'action' ? 'ACT' : 'REACT') : null,
@@ -193,7 +193,6 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
   let roles = new Map(), issues = new Map(), carried = new Map(), actors = false;
   const fitTone = (ta) => { ta.style.width = `calc(${Math.max(3, (ta.value || '').length)}ch + 1px)`; };
   // prénom suivi seulement de réactions muettes : affiché en retrait (il n'est pas imprimé dans le PDF)
-  const cueMute = (e) => { const els = P().elements; let k = els.indexOf(e) + 1, n = 0; while (['dialogue', 'paren'].includes(els[k]?.type)) { if (roles.get(els[k].id) !== 'mute') return false; n++; k++; } return n > 0; };
   function render() {
     const p = P();
     const keepFocus = focusedId && document.activeElement?.closest?.('.script') === root ? { id: focusedId, pos: document.activeElement.selectionStart } : null;
