@@ -389,6 +389,7 @@ async function openProject(id, tab) {
       p.actWho = 1;
     }
     P = p;
+    pasteLoad(P);
     hist = { undo: [], redo: [], last: snap() };
     editor = createEditor({ getProject: () => P, version: () => prefs.get('scriptVersion', 'tech'), signature: () => prefs.get('signEnd', true) ? (prefs.get('author', '') || P.author || '') : '', change, onPasteScript: pasteIntoEditor, onFlag: (id) => review.open(id), onFocusType: markType });
     review = createReview({ getProject: () => P, change: (o) => { change(o); editor.render(); refreshSide(); }, onClose: () => refreshSide(), onGoTo: (eid) => highlightRow(eid) });
@@ -581,6 +582,7 @@ function pasteText(target, text, parsed = null) {
     if (!els.length) return;
     keepSource(text);
     const { elements: added } = insertTake(P, els, target);
+    delete P.pasteWork;
     change({ structural: true }); await save();
     pasteDraft = ''; pasteParsed = null; pasteExtra = []; pasteIgnore = [];
     toast(`Texte inséré : ${added.filter(e => e.type === 'character').length} répliques.`);
@@ -734,16 +736,19 @@ function analysisEditor(parsed, onChange) {
     }
     actionSheet('Couper en deux', 'La 2e partie devient une ligne à part.', opts);
   } }, icon('scissors', 15));
+  let k0 = 0;
+  const push = (row) => { row.dataset.at = k0; rows.push(row); };
   for (let k = 0; k < els.length; k++) {
+    k0 = k;
     const e = els[k];
     if (e.type === 'cam') {
       const at = k;
-      rows.push(h('div.an-action.an-cam', {}, h('span.an-camlbl', {}, icon('video', 15), 'Caméra'), h('div.an-text', {}, anEdit(e)),
+      push(h('div.an-action.an-cam', {}, h('span.an-camlbl', {}, icon('video', 15), 'Caméra'), h('div.an-text', {}, anEdit(e)),
         h('div.an-tools', {}, kindSel('cam', (v) => { els.splice(at, 1, ...makeLine(e.text, v, nameFor(e.text, at))); onChange(); }), cutBtn(e, () => at + 1), del(at, 1, 'cette ligne'))));
       continue;
     }
-    if (e.type === 'scene') { rows.push(h('div.an-scene.an-line', {}, h('span.an-grow', {}, anEdit(e)), del(k, 1, 'cette scène'))); continue; }
-    if (e.type === 'transition') { rows.push(h('div.an-trans.muted.an-line', {}, h('span.an-grow', {}, anEdit(e)), del(k, 1, 'cette transition'))); continue; }
+    if (e.type === 'scene') { push(h('div.an-scene.an-line', {}, h('span.an-grow', {}, anEdit(e)), del(k, 1, 'cette scène'))); continue; }
+    if (e.type === 'transition') { push(h('div.an-trans.muted.an-line', {}, h('span.an-grow', {}, anEdit(e)), del(k, 1, 'cette transition'))); continue; }
     if (e.type === 'character') {
       let j = k + 1; const body = [];
       while (els[j] && (els[j].type === 'dialogue' || els[j].type === 'paren')) { body.push(els[j]); j++; }
@@ -763,18 +768,58 @@ function analysisEditor(parsed, onChange) {
           del(at, n, 'cette réplique')));
       if (isReact) row.classList.add('an-isreact');
       setCharColor(row, col(e.name) || findCharacterByName(P, e.name)?.color, findCharacterByName(P, e.name)?.color2);
-      rows.push(row); k = j - 1; continue;
+      push(row); k = j - 1; continue;
     }
     if (e.type === 'action') {
       const at = k;
       const kind = e.cat === 'action' ? 'act' : '';
-      rows.push(h('div.an-action', { 'data-k': kind || 'desc' }, kind === 'act' ? actPicker(e, at) : picker(null, (v) => { if (v) { els.splice(at, 1, el('character', '', { name: v, ext: '' }), el('dialogue', e.text.replace(/\n/g, ' '))); onChange(); } }, true),
+      push(h('div.an-action', { 'data-k': kind || 'desc' }, kind === 'act' ? actPicker(e, at) : picker(null, (v) => { if (v) { els.splice(at, 1, el('character', '', { name: v, ext: '' }), el('dialogue', e.text.replace(/\n/g, ' '))); onChange(); } }, true),
         h('div.an-text.muted', {}, anEdit(e)),
         h('div.an-tools', {}, kindSel(kind, (v) => { els.splice(at, 1, ...makeLine(e.text, v, nameFor(e.text, at))); onChange(); }), cutBtn(e, () => at + 1), del(at, 1, 'cette ligne'))));
       continue;
     }
   }
-  return h('div.an-list', {}, rows);
+  // ⋮⋮ : appuyer sur la poignée et glisser pour déplacer une ligne (souris, doigt, stylet)
+  rows.forEach((r, i) => { r.dataset.n = (rows[i + 1] ? +rows[i + 1].dataset.at : els.length) - +r.dataset.at; r.prepend(h('button.an-grip', { type: 'button', title: 'Appuyer et glisser pour déplacer', 'aria-label': 'Déplacer cette ligne', onpointerdown: (ev) => dragRow(ev, r) }, icon('grip', 16))); });
+  const list = h('div.an-list', {}, rows);
+  function dragRow(ev, row) {
+    if (ev.button > 0) return;
+    ev.preventDefault();
+    const grip = ev.currentTarget; grip.setPointerCapture?.(ev.pointerId);
+    const y0 = ev.clientY, r0 = row.getBoundingClientRect(), s0 = list.scrollTop;
+    const mark = h('div.an-drop'); let target = null, lastY = y0, raf = 0;
+    row.classList.add('an-dragging'); list.classList.add('an-sorting');
+    const place = () => {
+      row.style.transform = `translateY(${lastY - y0 + list.scrollTop - s0}px)`;
+      const others = rows.filter(x => x !== row);
+      let before = null;
+      for (const x of others) { const b = x.getBoundingClientRect(); if (lastY < b.top + b.height / 2) { before = x; break; } }
+      target = before;
+      if (before) list.insertBefore(mark, before); else list.append(mark);
+    };
+    const edge = () => {      // défile tout seul près des bords de la liste
+      const b = list.getBoundingClientRect(), zone = 50;
+      const v = lastY < b.top + zone ? -(b.top + zone - lastY) / 3 : lastY > b.bottom - zone ? (lastY - b.bottom + zone) / 3 : 0;
+      if (v) { list.scrollTop += v; place(); }
+      raf = requestAnimationFrame(edge);
+    };
+    const move = (e) => { lastY = e.clientY; place(); };
+    const up = () => {
+      cancelAnimationFrame(raf);
+      grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
+      row.classList.remove('an-dragging'); row.style.transform = ''; list.classList.remove('an-sorting'); mark.remove();
+      const at = +row.dataset.at, n = +row.dataset.n;
+      let to = target ? +target.dataset.at : els.length;
+      if (to === at || to === at + n) return;           // pas bougé
+      const block = els.splice(at, n);
+      if (to > at) to -= n;
+      els.splice(to, 0, ...block);
+      onChange(); toast('Ligne déplacée.');
+    };
+    grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', up); grip.addEventListener('pointercancel', up);
+    place(); raf = requestAnimationFrame(edge);
+  }
+  return list;
 }
 // Recalcule les totaux après une modification à la main
 function recount(parsed) {
@@ -784,6 +829,20 @@ function recount(parsed) {
   parsed.scenes = parsed.elements.filter(e => e.type === 'scene').length;
 }
 let pasteParsed = null;   // dernière analyse (gardée si l'on change d'onglet)
+// Brouillon de « Coller » gardé dans le script : on peut partir, fermer l'appli, revenir plus tard
+let pasteKeepT = null;
+function pasteKeep() {
+  if (!P) return;
+  const had = !!P.pasteWork;
+  if (pasteDraft.trim()) P.pasteWork = { text: pasteDraft, parsed: pasteParsed ? JSON.parse(JSON.stringify(pasteParsed)) : null, extra: [...pasteExtra], ignore: [...pasteIgnore], orig: pasteOrig, at: Date.now() };
+  else delete P.pasteWork;
+  if (!had && !P.pasteWork) return;
+  clearTimeout(pasteKeepT); pasteKeepT = setTimeout(save, 600);
+}
+function pasteLoad(p) {
+  const w = p?.pasteWork;
+  pasteDraft = w?.text || ''; pasteParsed = w?.parsed || null; pasteExtra = w?.extra || []; pasteIgnore = w?.ignore || []; pasteOrig = w?.orig || null;
+}
 let pasteFromPdf = null;   // nom du PDF qu'on vient d'importer : analyse lancée tout de suite
 function renderPaste(c) {
   const target = targetPicker();
@@ -820,7 +879,7 @@ function renderPaste(c) {
     aiBtn(),
     pasteOrig ? h('button.btn.small.ghost', { onclick: () => { ta.value = pasteOrig; pasteDraft = pasteOrig; pasteOrig = null; parsed = pasteParsed = null; show(); } }, icon('undo', 14), h('span', {}, 'Texte d\'origine')) : null);
   function show() {
-    paint();
+    paint(); pasteKeep();
     const txt = ta.value.trim();
     if (!txt || !parsed) {
       res.replaceChildren(...[btnBar(), h('div.paste-help', {},
@@ -851,11 +910,13 @@ function renderPaste(c) {
         h('button.btn.primary', { disabled: !parsed.elements.length, onclick: add }, icon('plus', 16), h('span', {}, 'Ajouter au scénario')),
         h('button.btn', { onclick: () => pasteText({ where: target.value }, ta.value.trim(), parsed) }, icon('users', 16), h('span', {}, parsed.names.length ? 'Corriger phrase par phrase (jeu)' : 'Jouer à « Qui parle ? »')))].filter(Boolean));
   }
-  ta.addEventListener('input', () => { pasteDraft = ta.value; if (parsed) { parsed = null; show(); } else paint(); });
+  ta.addEventListener('input', () => { pasteDraft = ta.value; if (parsed) { parsed = null; show(); } else { paint(); pasteKeep(); } });
   const fromPdf = pasteFromPdf; pasteFromPdf = null;
   c.replaceChildren(h('div.panel.paste', {}, ...[
     h('div.panel-head', {}, h('h2', {}, fromPdf ? 'Vérifier le PDF importé' : 'Coller un script'),
       h('button.btn.small', { onclick: async () => { try { const x = await navigator.clipboard.readText(); if (x) { ta.value = x; pasteDraft = x; parsed = null; show(); } } catch { ta.focus(); toast('Touchez la zone de texte, puis « Coller ».'); } } }, icon('file', 14), h('span', {}, 'Coller depuis le presse-papiers'))),
+    !fromPdf && P.pasteWork?.text?.trim() ? h('div.paste-draft', {}, icon('file', 16), h('span', {}, h('b', {}, 'Brouillon gardé'), ` · ${fmtDate(P.pasteWork.at)}. Tout ce que vous collez et corrigez ici est enregistré : vous pouvez partir et revenir.`),
+      h('button.btn.small.ghost', { onclick: async () => { if (!(await modal('Effacer le brouillon ?', h('p', {}, 'Le texte collé et vos corrections ici seront effacés. Le scénario, lui, ne change pas.'), [{ label: 'Annuler', value: false }, { label: 'Effacer', value: true, primary: true }]))) return; pasteDraft = ''; pasteParsed = null; pasteExtra = []; pasteIgnore = []; pasteOrig = null; delete P.pasteWork; await save(); renderTab(); } }, icon('trash', 14), h('span', {}, 'Effacer'))) : null,
     fromPdf ? h('div.paste-pdf', {}, icon('file', 16), h('span', {}, h('b', {}, `« ${fromPdf} » lu sur votre appareil.`), ' Vérifiez qui parle, les actions, réactions et mouvements de caméra, corrigez si besoin, puis touchez « Ajouter au scénario ».')) : null,
     wrap, res].filter(Boolean)));
   show();
@@ -870,6 +931,7 @@ async function insertScript(parsed, target) {
   keepSource(parsed.text);
   const { elements, created } = materialize(parsed, P, (n) => addCharacter(P, n, { provisional: P.nameKind === 'provisoire' }));
   const { elements: added } = insertTake(P, elements, target);
+  delete P.pasteWork;
   change({ structural: true }); await save();
   pasteDraft = ''; pasteExtra = []; pasteIgnore = []; pasteOrig = null; pasteParsed = null;
   toast(`Script ajouté : ${added.filter(e => e.type === 'character').length} répliques${created.length ? `, ${created.length} nouveau${created.length > 1 ? 'x' : ''} personnage${created.length > 1 ? 's' : ''}` : ''}.`);

@@ -890,3 +890,13 @@ button.cattag.act-who { cursor: pointer; }
 .ex-tint { display: grid; gap: 6px; margin-top: 4px; }
 .ex-tint[hidden] { display: none; }
 .ex-tint > p { margin: 0; }
+.paste-draft { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; margin: 0 0 10px; border-radius: 10px; background: color-mix(in srgb, var(--accent, #4a8fe0) 10%, transparent); font-size: 13px; }
+.paste-draft > span { flex: 1; min-width: 200px; }
+/* Coller : déplacer une ligne en la glissant par sa poignée */
+.an-list > [data-at] { position: relative; padding-left: 34px; }
+.an-scene[data-at], .an-trans[data-at] { padding-left: 34px; }
+.an-grip { position: absolute; left: 3px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 28px; height: 40px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
+.an-grip:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.an-sorting, .an-sorting * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
+.an-dragging { z-index: 5; background-color: var(--surface, var(--bg, #18181b)); background-image: linear-gradient(color-mix(in srgb, var(--cc, var(--line)) 14%, transparent), color-mix(in srgb, var(--cc, var(--line)) 14%, transparent)); box-shadow: 0 10px 30px rgba(0,0,0,.35); transition: none; }
+.an-drop { height: 3px; margin: 2px 8px; border-radius: 3px; background: var(--accent, #4a8fe0); }
