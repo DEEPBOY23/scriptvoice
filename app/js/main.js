@@ -17,7 +17,7 @@ import { syncDialog, receiveProjects, syncSummary, sendProjects } from './sync.j
 const app = document.getElementById('app');
 let P = null;                 // projet ouvert
 let editor = null, review = null;
-let saveT = null, histT = null;
+let saveT = null, histT = null, typing = false;
 let hist = { undo: [], redo: [], last: null };
 let fontsB64 = null;
 
@@ -67,7 +67,14 @@ function change({ structural = false } = {}) {
   saveT = setTimeout(save, 400);
   clearTimeout(histT);
   const rec = () => { const cur = snap(); if (cur !== hist.last) { hist.undo.push(hist.last); if (hist.undo.length > 300) hist.undo.shift(); hist.redo = []; hist.last = cur; } updateUndo(); };
-  if (structural) rec(); else histT = setTimeout(rec, 700);
+  if (structural) { typing = false; rec(); }
+  else {
+    // frappe : une étape d'annulation par rafale, enregistrée tout de suite (sinon une action juste après la fusionnait
+    // avec le texte tapé, et l'annuler effaçait aussi ce texte)
+    if (!typing) { hist.undo.push(hist.last); if (hist.undo.length > 300) hist.undo.shift(); hist.redo = []; typing = true; }
+    hist.last = snap(); updateUndo();
+    histT = setTimeout(() => { typing = false; }, 700);
+  }
   if (structural) refreshSide();
 }
 async function save() {
@@ -81,11 +88,12 @@ function updateUndo() {
 }
 function undo() {
   editor?.commitActive();
-  clearTimeout(histT); const cur = snap(); if (cur !== hist.last) { hist.undo.push(hist.last); hist.last = cur; hist.redo = []; }
+  clearTimeout(histT); typing = false; const cur = snap(); if (cur !== hist.last) { hist.undo.push(hist.last); hist.last = cur; hist.redo = []; }
   if (!hist.undo.length) return;
   hist.redo.push(hist.last); hist.last = hist.undo.pop(); applySnap(hist.last); afterHistory();
 }
 function redo() {
+  clearTimeout(histT); typing = false;
   if (!hist.redo.length) return;
   hist.undo.push(hist.last); hist.last = hist.redo.pop(); applySnap(hist.last); afterHistory();
 }
@@ -94,6 +102,9 @@ function afterHistory() { P.updatedAt = Date.now(); save(); renderTab(); updateU
 addEventListener('keydown', (ev) => {
   if (!P) return;
   const mod = ev.metaKey || ev.ctrlKey;
+  // dans une fenêtre ou un champ hors du script (mouvement de caméra, nom…), ⌘Z annule la saisie de ce champ, pas le script
+  const tg = ev.target;
+  if (mod && /^[zy]$/i.test(ev.key) && (document.querySelector('dialog[open]') || (tg?.matches?.('input, textarea, select, [contenteditable]') && !tg.closest('.script')))) return;
   if (mod && ev.key.toLowerCase() === 'z') { ev.preventDefault(); ev.shiftKey ? redo() : undo(); }
   else if (mod && ev.key.toLowerCase() === 'y') { ev.preventDefault(); redo(); }
   else if (mod && ev.key.toLowerCase() === 's') { ev.preventDefault(); editor?.commitActive(); save(); toast('Enregistré sur cet appareil.'); }
@@ -628,7 +639,7 @@ async function openProject(id, tab) {
     }
     P = p;
     pasteLoad(P);
-    hist = { undo: [], redo: [], last: snap() };
+    hist = { undo: [], redo: [], last: snap() }; typing = false; clearTimeout(histT);
     editor = createEditor({ getProject: () => P, version: () => prefs.get('scriptVersion', 'tech'), signature: () => prefs.get('signEnd', true) ? (prefs.get('author', '') || P.author || '') : '', change, onPasteScript: pasteIntoEditor, onFlag: (id) => review.open(id), onFocusType: markType });
     review = createReview({ getProject: () => P, change: (o) => { change(o); editor.render(); refreshSide(); }, onClose: () => refreshSide(), onGoTo: (eid) => highlightRow(eid) });
   }
