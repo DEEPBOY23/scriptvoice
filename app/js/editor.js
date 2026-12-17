@@ -221,6 +221,8 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
   // ---- Déplacer une réplique (prénom + texte) ou une ligne : on la choisit, puis on touche « Ici »
   let moving = null, mvBar = null;
   const HEADS = ['scene', 'action', 'cam', 'transition', 'character'];
+  let bsKill = 0;   // moment où ⌫ a supprimé une ligne vide ; remis à 0 quand on relâche la touche
+  root.addEventListener('keyup', (ev) => { if (ev.key === 'Backspace' && bsKill && Date.now() - bsKill >= 350) bsKill = 0; else if (ev.key === 'Backspace') setTimeout(() => { bsKill = 0; }, 350); });
   function unitRange(els, i) {
     let s = i;
     while (s > 0 && ['paren', 'dialogue'].includes(els[s].type)) s--;
@@ -274,6 +276,8 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
   }
 
   function commitField(e, t) {
+    // seul un champ de texte de cette ligne peut l'enregistrer (avant, le bouton ⋯ passait pour un champ vide et effaçait la réplique)
+    if (!t || t.tagName !== 'TEXTAREA' || typeof t.value !== 'string' || t.closest('.row')?.dataset.id !== e.id) return;
     const p = P();
     const v = t.value;
     if (e.type === 'character') {
@@ -373,9 +377,12 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
       newAfter(e.id, NEXT[e.type]);
       return;
     }
+    // ⌫ maintenu (ou tapé très vite) : après avoir supprimé une ligne vide, il s'arrête ; sinon il mangeait la ligne du dessus
+    if (ev.key === 'Backspace' && (ev.repeat || Date.now() - bsKill < 350) && bsKill) { ev.preventDefault(); return; }
     if (ev.key === 'Backspace' && t.selectionStart === 0 && t.selectionEnd === 0 && idx > 0) {
       const prev = p.elements[idx - 1];
-      if (!t.value) { ev.preventDefault(); removeEl(e.id, true); return; }
+      if (!t.value) { ev.preventDefault(); if (ev.repeat) return; bsKill = Date.now(); removeEl(e.id, true); return; }
+      if (ev.repeat) { ev.preventDefault(); return; }   // pas de fusion de lignes en gardant la touche appuyée
       if (prev.type === e.type && (e.type === 'action' || e.type === 'dialogue')) {
         ev.preventDefault();
         const at = prev.text.length + 1;
