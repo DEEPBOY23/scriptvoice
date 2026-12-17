@@ -677,9 +677,31 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
       q.elements.splice(at, 0, c);
       after(version() === 'actors' ? 'Mouvement de caméra ajouté (visible en version Technique).' : 'Mouvement de caméra ajouté.', c.id);
     };
+    // nouvelle réplique (prénom + texte vide) juste après : on choisit qui parle, puis on écrit
+    const addLine = (afterId) => {
+      const q = P();
+      const put = (ch) => {
+        if (!ch) return;
+        const els = q.elements, i = els.findIndex(x => x.id === afterId);
+        const at = els[i]?.type === 'scene' ? i + 1 : unitRange(els, i)[1] + 1;
+        const d = el('dialogue', '');
+        els.splice(at, 0, el('character', '', { charId: ch.id }), d);
+        change({ structural: true }); render(); focus(d.id);
+        setTimeout(() => root.querySelector(`.row[data-id="${d.id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60);
+        toast(`Réplique de ${ch.name} ajoutée : écrivez le texte.`);
+      };
+      actionSheet('Qui parle ?', 'La nouvelle réplique est ajoutée juste en dessous.', [
+        ...q.characters.map(c => ({ label: c.name, icon: 'users', run: () => put(c) })),
+        { label: 'Nouveau personnage…', icon: 'plus', run: async () => {
+          const n = await modal('Nouveau personnage', h('input.inp', { name: 'n', autocomplete: 'off', placeholder: 'Prénom', 'aria-label': 'Prénom' }), [{ label: 'Annuler', value: null }, { label: 'Ajouter', primary: true, collect: d => d.querySelector('[name=n]').value.trim() }]);
+          if (n) put(addCharacter(q, n, { provisional: q.nameKind === 'provisoire' }));
+        } },
+      ]);
+    };
     if (e.type === 'scene') {
       const s = scenesOf(p).find(x => x.id === e.id), n = s ? s.end - s.start : 0;
       return actionSheet('Scène', displayText(p, e) || 'Scène sans titre', [
+        { label: 'Ajouter une réplique', icon: 'plus', run: () => addLine(e.id) },
         { label: 'Ajouter un mouvement de caméra', icon: 'video', run: () => addCam(e.id) },
         { label: 'Dupliquer la scène', icon: 'plus', run: () => { const nid = duplicateScene(P(), e.id); if (nid) after('Scène dupliquée (la copie est juste après).', nid); } },
         { label: 'Supprimer la scène', icon: 'trash', danger: true, run: async () => {
@@ -695,6 +717,7 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     const kind = e.type === 'dialogue' ? 'la réplique' : e.type === 'action' ? 'l\'action' : e.type === 'transition' ? 'la transition' : 'la ligne';
     const title = e.type === 'dialogue' ? `Réplique${who ? ' de ' + who.name : ''}` : TYPE_LABELS[e.type] || 'Ligne';
     actionSheet(title, short(displayText(p, e)), [
+      { label: 'Ajouter une réplique', icon: 'plus', run: () => addLine(orig.id) },
       { label: 'Ajouter un mouvement de caméra', icon: 'video', run: () => addCam(e.id) },
       { label: 'Déplacer ' + kind + '…', icon: 'grip', run: () => startMove(orig.id) },
       { label: 'Dupliquer ' + kind, icon: 'plus', run: () => { const nid = duplicateBlock(P(), e.id); if (nid) after('Copie ajoutée juste en dessous.', nid); } },

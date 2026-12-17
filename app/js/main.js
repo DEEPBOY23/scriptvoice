@@ -239,6 +239,8 @@ function cardMenu(p) {
       refreshView();
     } },
     { label: 'Dupliquer (nouvelle version)', icon: 'copy', run: () => duplicateProject(p) },
+    { label: p.kind === 'tech' ? '✓ Version technique (retirer)' : 'Classer en version technique', icon: 'video', run: () => setKind(p, 'tech') },
+    { label: p.kind === 'actors' ? '✓ Version comédiens (retirer)' : 'Classer en version comédiens', icon: 'users', run: () => setKind(p, 'actors') },
     { label: p.folder ? `Ranger dans… (${p.folder}${p.kind ? ' › ' + KINDS[p.kind].label : ''})` : 'Ranger dans…', icon: 'folder', run: () => moveToFolder(p) },
     { label: 'Renommer', icon: 'pen', run: async () => {
       const v = await modal('Renommer le scénario', h('input.inp', { name: 't', value: p.title || '', autocomplete: 'off', 'aria-label': 'Nouveau titre' }), [{ label: 'Annuler', value: null }, { label: 'Renommer', primary: true, collect: d => d.querySelector('[name=t]').value.trim() }]);
@@ -326,6 +328,15 @@ async function renderSub(n, k) {
       h('div.home-head', {}, h('h1', {}, K.label, ' ', h('span.sub-count', {}, `${ks.length} script${ks.length > 1 ? 's' : ''}`))),
       ks.length ? h('div.lib', {}, ...ks.map(card)) : h('div.lib-empty', {}, h('p', {}, 'Plus aucun script ici.'), h('a.btn', { href: '#/' }, 'Retour à l\'accueil'))));
   scrollTo(0, 0);
+}
+
+// classer en un toucher : le script passe en jaune (technique) et va dans le sous-dossier du même nom
+async function setKind(p, k) {
+  if (p.kind === k) delete p.kind; else p.kind = k;
+  await store.putProject(p);
+  const K = KINDS[k];
+  toast(p.kind ? `« ${p.title} » classé en ${K.label.toLowerCase()}${p.folder ? ` (dans « ${p.folder} » › ${K.short})` : ' — rangez-le dans un dossier pour le voir dans son sous-dossier'}.` : `« ${p.title} » n'est plus en ${K.label.toLowerCase()}.`, { ms: 4500 });
+  refreshView();
 }
 
 async function moveToFolder(p) {
