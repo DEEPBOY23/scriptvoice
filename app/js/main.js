@@ -11,6 +11,7 @@ import { parseScript, materialize, classifyLine } from './scriptparse.js';
 import { aiConf, setAiConf, aiReady, aiFormat, aiTest, PROVIDERS } from './ai.js';
 import { photoStrip, pickPhotos } from './photos.js';
 import { ideaBtn } from './ideas.js';
+import { draftsSection, mergeDrafts } from './drafts.js';
 import { syncDialog, receiveProjects, syncSummary, sendProjects } from './sync.js';
 
 const app = document.getElementById('app');
@@ -115,14 +116,46 @@ async function renderHome() {
   document.title = 'SCRIPTVOICE';
   const trash = await store.listTrash();
   const list = (await store.listProjects()).sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));   // épinglés en haut
-  const q = h('input.inp.search', { type: 'search', placeholder: 'Rechercher un titre, un personnage, une réplique…', 'aria-label': 'Rechercher' });
+  const q = h('input.inp.search', { type: 'search', placeholder: 'Rechercher un script, un brouillon, un personnage, une réplique…', 'aria-label': 'Rechercher' });
   const grid = h('div.lib');
   const fill = () => {
     const s = norm(q.value);
     const items = list.filter(p => !s || norm(p.title).includes(s) || p.characters.some(c => norm(c.name).includes(s)) || p.elements.some(e => norm(e.text).includes(s)));
-    grid.replaceChildren(...items.map(card), ...(items.length ? [] : [h('div.lib-empty', {}, list.length ? 'Aucun résultat.' : h('div', {}, h('p.big', {}, 'Aucun scénario pour l\'instant.'), h('p.muted', {}, 'Créez un projet, puis écrivez ou collez votre script : les personnages sont reconnus tout seuls, chacun avec sa couleur.')))]));
+    const empty = items.length ? [] : [h('div.lib-empty', {}, list.length ? 'Aucun résultat.' : h('div', {}, h('p.big', {}, 'Aucun scénario pour l\'instant.'), h('p.muted', {}, 'Créez un projet, puis écrivez ou collez votre script : les personnages sont reconnus tout seuls, chacun avec sa couleur.')))];
+    // dossiers : un script range ses versions dans p.folder ; les dossiers viennent des scripts eux-mêmes
+    const names = folderNames(list);
+    if (!names.length) { grid.className = 'lib'; return grid.replaceChildren(...items.map(card), ...empty); }
+    grid.className = 'lib-folders';
+    const closed = new Set(prefs.get('foldersClosed', []));
+    const boxes = names.map(n => {
+      const its = items.filter(p => p.folder === n);
+      if (s && !its.length) return null;
+      const d = h('details.folder', { open: s ? true : !closed.has(n) },
+        h('summary.folder-head', {}, icon('folder', 18), h('b', {}, n), h('span.muted.small', {}, `${its.length} script${its.length > 1 ? 's' : ''}`),
+          h('button.card-more.folder-more', { type: 'button', title: 'Renommer, retirer le dossier', 'aria-label': `Actions du dossier ${n}`, onclick: (ev) => { ev.preventDefault(); ev.stopPropagation(); folderMenu(n, list); } }, icon('dots', 18))),
+        h('div.lib', {}, ...(its.length ? its.map(card) : [h('p.muted.small', {}, 'Dossier vide.')])));
+      d.addEventListener('toggle', () => { if (s) return; const c = new Set(prefs.get('foldersClosed', [])); d.open ? c.delete(n) : c.add(n); prefs.set('foldersClosed', [...c]); });
+      return d;
+    });
+    const loose = items.filter(p => !p.folder);
+    grid.replaceChildren(...boxes.filter(Boolean),
+      ...(loose.length ? [h('h3.folder-loose', {}, 'Hors dossier'), h('div.lib', {}, ...loose.map(card))] : []), ...empty);
   };
-  q.addEventListener('input', fill);
+  const draftsBox = h('div.drafts-box');
+  const fillDrafts = async () => draftsBox.replaceChildren(await draftsSection({ query: q.value, refresh: fillDrafts,
+    onOpenScript: (id) => go(`#/p/${id}/write`),
+    onConvert: async (d) => {        // brouillon -> nouveau script, texte prêt dans l'outil Coller (analyse lancée)
+      const p = newProject({ title: d.title.trim() || `Brouillon n° ${d.no}`, nameKind: 'définitif' });
+      p.settings = { ...defaultSettings(), ...(p.settings || {}) };
+      p.pasteWork = { text: d.text, parsed: null, extra: [], ignore: [], orig: null, at: Date.now() };
+      p.fromDraft = d.id;
+      await store.putProject(p);
+      pasteAuto = true;
+      toast(`Script « ${p.title} » créé : vérifiez qui parle, puis « Ajouter au scénario ».`, { ms: 5000 });
+      go(`#/p/${p.id}/paste`);
+      return p.id;
+    } }));
+  q.addEventListener('input', () => { fill(); fillDrafts(); });
   const file = h('input', { type: 'file', accept: '.fountain,.txt,.svproj,.json,.pdf,application/pdf', hidden: true, onchange: (e) => importFile(e.target.files[0]) });
   app.className = 'app home';
   app.replaceChildren(
@@ -131,10 +164,13 @@ async function renderHome() {
       h('div.home-head', {},
         h('h1', {}, 'Scénarios'),
         h('div.home-actions', {}, btn('Nouveau projet', newProjectDialog, { icon: 'plus', cls: 'primary' }), btn('Synchroniser', () => syncDialog({ onReceive: importFile }), { icon: 'sync' }), btn('Ouvrir un fichier', () => file.click(), { icon: 'upload' }), file)),
-      q, grid,
+      q,
+      draftsBox,
+      h('h2.lib-title', {}, 'Scripts'),
+      grid,
       trash.length ? h('button.btn.ghost.trash-btn', { onclick: () => trashDialog(trash) }, icon('trash', 16), h('span', {}, `Corbeille (${trash.length})`)) : null,
       h('p.foot', {}, 'Données stockées sur cet appareil uniquement · aucun compte · aucune télémétrie')));
-  fill();
+  fill(); fillDrafts();
 }
 
 function card(p) {
@@ -175,6 +211,8 @@ function cardMenu(p) {
       toast(p.pinned ? `« ${p.title} » est épinglé en haut.` : `« ${p.title} » n'est plus épinglé.`);
       renderHome();
     } },
+    { label: 'Dupliquer (nouvelle version)', icon: 'copy', run: () => duplicateProject(p) },
+    { label: p.folder ? `Changer de dossier (${p.folder})` : 'Ranger dans un dossier', icon: 'folder', run: () => moveToFolder(p) },
     { label: 'Renommer', icon: 'pen', run: async () => {
       const v = await modal('Renommer le scénario', h('input.inp', { name: 't', value: p.title || '', autocomplete: 'off', 'aria-label': 'Nouveau titre' }), [{ label: 'Annuler', value: null }, { label: 'Renommer', primary: true, collect: d => d.querySelector('[name=t]').value.trim() }]);
       if (!v || v === p.title) return;
@@ -184,6 +222,62 @@ function cardMenu(p) {
     { label: 'Mettre à la corbeille', icon: 'trash', danger: true, run: async () => {
       await store.trashProject(p);
       toast(`« ${p.title || 'Sans titre'} » est dans la corbeille (30 jours).`, { action: { label: 'Annuler', run: async () => { await store.restoreProject(p); renderHome(); } } });
+      renderHome();
+    } },
+  ]);
+}
+
+// ---- Dossiers et versions ------------------------------------------------
+const folderNames = (list) => [...new Set(list.map(p => p.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr', { numeric: true, sensitivity: 'base' }));
+
+async function askName(title, value, okLabel, hint) {
+  return modal(title, h('div', {}, hint ? h('p.small.muted', {}, hint) : null, h('input.inp', { name: 't', value, autocomplete: 'off', 'aria-label': title })),
+    [{ label: 'Annuler', value: null }, { label: okLabel, primary: true, collect: d => d.querySelector('[name=t]').value.trim() }]);
+}
+
+// copie complète : texte, personnages, notes, prises (le son est recopié, pas partagé)
+async function duplicateProject(p) {
+  const base = (p.title || 'Sans titre').replace(/\s*\((copie|v\d+)\)$/i, '');
+  const v = await askName('Dupliquer le script', `${base} (copie)`, 'Dupliquer', 'L\'original ne bouge pas. Donnez un nom à la nouvelle version.');
+  if (!v) return;
+  let json = JSON.stringify(p);
+  const recs = [];
+  for (const r of p.recordings || []) { const nid = uid('r_'); recs.push([r.id, nid]); json = json.split(JSON.stringify(r.id)).join(JSON.stringify(nid)); }
+  const c = JSON.parse(json);
+  for (const [a, b] of recs) { const au = await store.getAudio(a); if (au?.blob) await store.putAudio(b, au.blob, au.name); }
+  Object.assign(c, { id: uid('p_'), title: v, createdAt: Date.now(), updatedAt: Date.now(), duplicatedFrom: p.id });
+  delete c.pinned; delete c.pasteWork; delete c.fromDraft; delete c.trashedAt;
+  await store.putProject(c);
+  toast(`« ${v} » créé${c.folder ? ` dans « ${c.folder} »` : ''}. L'original est intact.`);
+  renderHome();
+}
+
+async function moveToFolder(p) {
+  const list = await store.listProjects();
+  const names = folderNames(list).filter(n => n !== p.folder);
+  const put = async (f) => { if (f) p.folder = f; else delete p.folder; await store.putProject(p); toast(f ? `« ${p.title} » rangé dans « ${f} ».` : `« ${p.title} » est sorti du dossier.`); renderHome(); };
+  actionSheet('Ranger dans un dossier', p.title || 'Sans titre', [
+    ...names.map(n => ({ label: n, icon: 'folder', run: () => put(n) })),
+    { label: 'Nouveau dossier…', icon: 'plus', run: async () => {
+      const n = await askName('Nouveau dossier', (p.title || '').replace(/\s*\(.*\)$/, ''), 'Créer et ranger', 'Par exemple le nom du film, ou « Versions finales ».');
+      if (n) put(n);
+    } },
+    p.folder ? { label: 'Sortir du dossier', icon: 'undo', run: () => put(null) } : null,
+  ]);
+}
+
+function folderMenu(n, list) {
+  const its = list.filter(p => p.folder === n);
+  actionSheet(n, `${its.length} script${its.length > 1 ? 's' : ''}`, [
+    { label: 'Renommer le dossier', icon: 'pen', run: async () => {
+      const v = await askName('Renommer le dossier', n, 'Renommer');
+      if (!v || v === n) return;
+      for (const p of its) { p.folder = v; await store.putProject(p); }
+      toast(`Dossier renommé en « ${v} ».`); renderHome();
+    } },
+    { label: 'Retirer le dossier (garder les scripts)', icon: 'trash', danger: true, run: async () => {
+      for (const p of its) { delete p.folder; await store.putProject(p); }
+      toast(`Dossier « ${n} » retiré. Les ${its.length} script(s) sont « Hors dossier ».`, { action: { label: 'Annuler', run: async () => { for (const p of its) { p.folder = n; await store.putProject(p); } renderHome(); } } });
       renderHome();
     } },
   ]);
@@ -223,8 +317,9 @@ async function importFile(f) {
       const d = JSON.parse(text);
       const list = d.format === 'scriptvoice-sync' ? d.projects : d.format === 'scriptvoice-backup' ? [d.project] : null;
       if (!list) throw new Error('Ce fichier n\'est pas une sauvegarde SCRIPTVOICE.');
+      const nd = await mergeDrafts(d.drafts);
       const r = await receiveProjects(list, (x) => ({ ...x, settings: { ...defaultSettings(), ...(x.settings || {}) } }));
-      toast('Synchro : ' + syncSummary(r) + '.', { ms: 5000 });
+      toast('Synchro : ' + syncSummary(r) + (nd ? `, ${nd} brouillon${nd > 1 ? 's' : ''}` : '') + '.', { ms: 5000 });
       if (P && list.some(x => x.id === P.id)) P = null;
       if (list.length === 1) go(`#/p/${list[0].id}/write`); else go('#/');
       return;
@@ -843,7 +938,8 @@ function pasteLoad(p) {
   const w = p?.pasteWork;
   pasteDraft = w?.text || ''; pasteParsed = w?.parsed || null; pasteExtra = w?.extra || []; pasteIgnore = w?.ignore || []; pasteOrig = w?.orig || null;
 }
-let pasteFromPdf = null;   // nom du PDF qu'on vient d'importer : analyse lancée tout de suite
+let pasteFromPdf = null;
+let pasteAuto = false;     // brouillon converti : analyse lancée tout de suite   // nom du PDF qu'on vient d'importer : analyse lancée tout de suite
 function renderPaste(c) {
   const target = targetPicker();
   const res = h('div.paste-res', { 'aria-live': 'polite' });
@@ -920,7 +1016,8 @@ function renderPaste(c) {
     fromPdf ? h('div.paste-pdf', {}, icon('file', 16), h('span', {}, h('b', {}, `« ${fromPdf} » lu sur votre appareil.`), ' Vérifiez qui parle, les actions, réactions et mouvements de caméra, corrigez si besoin, puis touchez « Ajouter au scénario ».')) : null,
     wrap, res].filter(Boolean)));
   show();
-  if (fromPdf) analyse();
+  if (fromPdf || (pasteAuto && ta.value.trim())) analyse();
+  pasteAuto = false;
 }
 // Texte d'origine gardé dans le projet (onglet Écrire → « Texte d'origine »), pour comparer avec le script annoté
 function keepSource(text) {
