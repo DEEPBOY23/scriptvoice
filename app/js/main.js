@@ -116,6 +116,14 @@ async function renderHome() {
   document.title = 'SCRIPTVOICE';
   const trash = await store.listTrash();
   const list = (await store.listProjects()).sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));   // épinglés en haut
+  // copies faites avant les numéros (1.21.0) : on leur donne leur numéro fixe une fois pour toutes
+  for (const c of list.filter(x => x.duplicatedFrom && !x.no).sort((a, b) => a.createdAt - b.createdAt)) {
+    const src = list.find(x => x.id === c.duplicatedFrom);
+    const fam = src ? (src.family || src.id) : c.duplicatedFrom;
+    if (src && !src.no) { src.no = 1; src.family = fam; await store.putProject(src); }
+    c.family = fam; c.no = Math.max(1, ...list.filter(x => (x.family || x.id) === fam && x !== c).map(x => x.no || 1)) + 1;
+    await store.putProject(c);
+  }
   const q = h('input.inp.search', { type: 'search', placeholder: 'Rechercher un script, un brouillon, un personnage, une réplique…', 'aria-label': 'Rechercher' });
   const grid = h('div.lib');
   const fill = () => {
@@ -133,7 +141,7 @@ async function renderHome() {
       const d = h('details.folder', { open: s ? true : !closed.has(n) },
         h('summary.folder-head', {}, icon('folder', 18), h('b', {}, n), h('span.muted.small', {}, `${its.length} script${its.length > 1 ? 's' : ''}`),
           h('button.card-more.folder-more', { type: 'button', title: 'Renommer, retirer le dossier', 'aria-label': `Actions du dossier ${n}`, onclick: (ev) => { ev.preventDefault(); ev.stopPropagation(); folderMenu(n, list); } }, icon('dots', 18))),
-        h('div.lib', {}, ...(its.length ? its.map(card) : [h('p.muted.small', {}, 'Dossier vide.')])));
+        ...folderInside(n, its, !!s));
       d.addEventListener('toggle', () => { if (s) return; const c = new Set(prefs.get('foldersClosed', [])); d.open ? c.delete(n) : c.add(n); prefs.set('foldersClosed', [...c]); });
       return d;
     });
@@ -175,12 +183,12 @@ async function renderHome() {
 
 function card(p) {
   const sc = scenesOf(p).filter(s => s.id).length;
-  const c = h('a.card', { href: `#/p/${p.id}/write`, class: p.pinned ? 'pinned' : '' },
+  const c = h('a.card', { href: `#/p/${p.id}/write`, class: [p.pinned ? 'pinned' : '', p.duplicatedFrom ? 'is-copy' : ''].join(' ').trim() },
     p.pinned ? h('span.card-pin', { title: 'Épinglé', 'aria-label': 'Épinglé' }, icon('pin', 14)) : null,
     h('button.card-more', { type: 'button', title: 'Épingler, mettre à la corbeille…', 'aria-label': 'Plus d\'actions', onclick: (ev) => { ev.preventDefault(); ev.stopPropagation(); cardMenu(p); } }, icon('dots', 18)),
-    h('div.card-page', { 'aria-hidden': 'true' }, p.elements.slice(0, 7).map(e => h('div', { class: 'mini-' + e.type }, displayText(p, e).slice(0, 40)))),
+    h('div.card-page', { 'aria-hidden': 'true' }, (p.kind === 'actors' ? p.elements.filter(e => e.type !== 'cam') : p.elements).slice(0, 7).map(e => h('div', { class: 'mini-' + e.type }, displayText(p, e).slice(0, 40)))),
     h('div.card-body', {},
-      h('h3', {}, p.title || 'Sans titre'),
+      h('h3', {}, p.no ? h('span.card-no', { title: p.no === 1 ? 'Original (n°1)' : `Copie n°${p.no}` }, `n°${p.no}`) : null, p.title || 'Sans titre'),
       h('p.muted', {}, [`${sc} scène${sc > 1 ? 's' : ''}`, `${p.characters.length} perso.`, `≈ ${fmtDuration(estimateDuration(p))}`].join(' · ')),
       h('p.card-foot', {}, h('span.muted', {}, fmtDate(p.updatedAt)))));
   // appui long (ou clic droit) : épingler / supprimer
@@ -212,7 +220,7 @@ function cardMenu(p) {
       renderHome();
     } },
     { label: 'Dupliquer (nouvelle version)', icon: 'copy', run: () => duplicateProject(p) },
-    { label: p.folder ? `Changer de dossier (${p.folder})` : 'Ranger dans un dossier', icon: 'folder', run: () => moveToFolder(p) },
+    { label: p.folder ? `Ranger dans… (${p.folder}${p.kind ? ' › ' + KINDS[p.kind].label : ''})` : 'Ranger dans…', icon: 'folder', run: () => moveToFolder(p) },
     { label: 'Renommer', icon: 'pen', run: async () => {
       const v = await modal('Renommer le scénario', h('input.inp', { name: 't', value: p.title || '', autocomplete: 'off', 'aria-label': 'Nouveau titre' }), [{ label: 'Annuler', value: null }, { label: 'Renommer', primary: true, collect: d => d.querySelector('[name=t]').value.trim() }]);
       if (!v || v === p.title) return;
@@ -245,25 +253,67 @@ async function duplicateProject(p) {
   for (const r of p.recordings || []) { const nid = uid('r_'); recs.push([r.id, nid]); json = json.split(JSON.stringify(r.id)).join(JSON.stringify(nid)); }
   const c = JSON.parse(json);
   for (const [a, b] of recs) { const au = await store.getAudio(a); if (au?.blob) await store.putAudio(b, au.blob, au.name); }
-  Object.assign(c, { id: uid('p_'), title: v, createdAt: Date.now(), updatedAt: Date.now(), duplicatedFrom: p.id });
+  // numéro fixe : l'original est n°1, chaque copie prend le numéro suivant de la famille (jamais réattribué)
+  const fam = p.family || p.id;
+  const all = [...await store.listProjects(), ...await store.listTrash()].filter(x => (x.family || x.id) === fam);
+  if (!p.no) { p.no = 1; p.family = fam; await store.putProject(p); }
+  const no = Math.max(1, ...all.map(x => Math.max(x.no || 1, x.familyMax || 1))) + 1;
+  p.familyMax = no; await store.putProject(p);
+  Object.assign(c, { id: uid('p_'), title: v, createdAt: Date.now(), updatedAt: Date.now(), duplicatedFrom: p.id, family: fam, no });
+  delete c.familyMax; delete c.pdfName;
   delete c.pinned; delete c.pasteWork; delete c.fromDraft; delete c.trashedAt;
   await store.putProject(c);
-  toast(`« ${v} » créé${c.folder ? ` dans « ${c.folder} »` : ''}. L'original est intact.`);
+  toast(`Copie n°${no} « ${v} » créée${c.folder ? ` dans « ${c.folder} »` : ''}. L'original est intact.`);
   renderHome();
+}
+
+const KINDS = { tech: { label: 'Version technique', short: 'Technique', ico: '🎬', sub: 'Avec les mouvements de caméra' }, actors: { label: 'Version comédiens', short: 'Comédiens', ico: '🎭', sub: 'Sans les lignes caméra' } };
+
+// intérieur d'un dossier : sous-dossiers Technique / Comédiens (nombre + miniatures visibles fermés), puis les autres scripts
+function folderInside(n, its, searching) {
+  if (!its.length) return [h('p.muted.small', {}, 'Dossier vide.')];
+  const closed = new Set(prefs.get('subsOpen', []));
+  const subs = Object.entries(KINDS).map(([k, K]) => {
+    const ks = its.filter(p => p.kind === k);
+    if (!ks.length) return null;
+    const key = n + '|' + k;
+    const d = h('details.sub', { open: searching || closed.has(key) },
+      h('summary.sub-head', {}, h('span.sub-ic', { 'aria-hidden': 'true' }, K.ico),
+        h('span.sub-t', {}, h('b', {}, K.label), h('span', {}, K.sub),
+          h('span.minis', { 'aria-hidden': 'true' }, ...ks.slice(0, 12).map(p => h('i', { class: p.duplicatedFrom ? 'is-copy' : '' })))),
+        h('span.sub-count', {}, `${ks.length} script${ks.length > 1 ? 's' : ''}`), h('span.sub-go', { 'aria-hidden': 'true' }, '›')),
+      h('div.lib', {}, ...ks.map(card)));
+    d.addEventListener('toggle', () => { if (searching) return; const c = new Set(prefs.get('subsOpen', [])); d.open ? c.add(key) : c.delete(key); prefs.set('subsOpen', [...c]); });
+    return d;
+  }).filter(Boolean);
+  const rest = its.filter(p => !KINDS[p.kind]);
+  return [...subs, ...(rest.length ? [h('div.lib', { class: subs.length ? 'lib-rest' : '' }, ...rest.map(card))] : [])];
 }
 
 async function moveToFolder(p) {
   const list = await store.listProjects();
-  const names = folderNames(list).filter(n => n !== p.folder);
-  const put = async (f) => { if (f) p.folder = f; else delete p.folder; await store.putProject(p); toast(f ? `« ${p.title} » rangé dans « ${f} ».` : `« ${p.title} » est sorti du dossier.`); renderHome(); };
-  actionSheet('Ranger dans un dossier', p.title || 'Sans titre', [
-    ...names.map(n => ({ label: n, icon: 'folder', run: () => put(n) })),
-    { label: 'Nouveau dossier…', icon: 'plus', run: async () => {
-      const n = await askName('Nouveau dossier', (p.title || '').replace(/\s*\(.*\)$/, ''), 'Créer et ranger', 'Par exemple le nom du film, ou « Versions finales ».');
-      if (n) put(n);
-    } },
-    p.folder ? { label: 'Sortir du dossier', icon: 'undo', run: () => put(null) } : null,
-  ]);
+  const names = folderNames(list);
+  let folder = p.folder || '', kind = p.kind || '';
+  const box = h('div.rg');
+  const draw = () => {
+    const opt = (on, label, fn) => h('button.rg-opt', { type: 'button', class: on ? 'on' : '', onclick: () => { fn(); draw(); } }, label);
+    box.replaceChildren(
+      h('p.rg-lab', {}, 'Dossier'),
+      h('div.rg-opts', {}, ...names.map(n => opt(folder === n, '📁 ' + n, () => { folder = n; })),
+        h('div.rg-new', {}, h('input.inp', { name: 'nf', placeholder: '＋ Nouveau dossier…', value: names.includes(folder) ? '' : folder, autocomplete: 'off', 'aria-label': 'Nouveau dossier', oninput: (e) => { folder = e.target.value.trim(); box.querySelectorAll('.rg-opts .rg-opt').forEach(b => b.classList.remove('on')); } })),
+        opt(!folder, 'Hors dossier', () => { folder = ''; })),
+      h('p.rg-lab', {}, 'Sous-dossier'),
+      h('div.rg-pair', {}, ...Object.entries(KINDS).map(([k, K]) => opt(kind === k, `${K.ico} ${K.short}`, () => { kind = kind === k ? '' : k; }))),
+      h('p.small.muted', {}, kind ? `S'ouvrira en ${KINDS[kind].label.toLowerCase()}.` : 'Sans sous-dossier : rangé directement dans le dossier.'));
+  };
+  draw();
+  const ok = await modal('Ranger dans…', h('div', {}, h('p.small.muted', {}, p.title || 'Sans titre'), box), [{ label: 'Annuler', value: null }, { label: 'Ranger', primary: true, value: true }]);
+  if (!ok) return;
+  if (folder) p.folder = folder; else delete p.folder;
+  if (kind) p.kind = kind; else delete p.kind;
+  await store.putProject(p);
+  toast(folder ? `« ${p.title} » rangé dans « ${folder}${kind ? ' › ' + KINDS[kind].short : ''} ».` : `« ${p.title} » est hors dossier.`);
+  renderHome();
 }
 
 function folderMenu(n, list) {
@@ -474,6 +524,7 @@ async function openProject(id, tab) {
     const p = await store.getProject(id);
     if (!p) { toast('Projet introuvable.'); return go('#/'); }
     p.settings = { ...defaultSettings(), ...(p.settings || {}), commands: { ...defaultSettings().commands, ...(p.settings?.commands || {}) } };
+    if (p.kind) prefs.set('scriptVersion', p.kind);      // un script rangé en Comédiens s'ouvre sans les lignes caméra
     if (!p.actWho) {
       const names = p.characters.map(c => c.name);
       for (const e of p.elements) if (e.type === 'action' && e.cat === 'action' && !e.who) {
@@ -1221,7 +1272,7 @@ function renderExport(c) {
   const info = h('p.muted.small');
   const live = h('div.ex-live');
   let view = null, liveT = 0, liveN = 0;
-  const refresh = () => { clearTimeout(liveT); liveT = setTimeout(async () => {
+  const refresh = () => { try { if (!P.pdfName && !keepEmpty && document.activeElement !== nameInp) nameInp.value = autoName(); } catch {} clearTimeout(liveT); liveT = setTimeout(async () => {
     const my = ++liveN;
     const [{ buildPDF }, { CanvasDoc, pagesView }] = await Promise.all([import('./pdf.js'), import('./pdfpreview.js')]);
     const doc = buildPDF(CanvasDoc, { regular: 1, bold: 1, italic: 1 }, P, opts());
@@ -1233,7 +1284,17 @@ function renderExport(c) {
     info.replaceChildren(`${doc.pages.length} page${doc.pages.length > 1 ? 's' : ''} · Courier Prime ${L.size || 12} pt`, pend ? h('span.warn', {}, ` · ${pend} passage(s) non vérifié(s) : les suggestions non validées sont exclues.`) : '');
   }, 180); };
   const upd = refresh;
-  const name = () => `${slug(P.title)}${o.version === 'actors' ? '-comediens' : '-technique'}${(L.skip || []).length ? '-extrait' : ''}${o.colorNames ? '-couleur' : ''}.pdf`;
+  // nom du fichier : proposé à partir du nom du script, modifiable ou effaçable entièrement (gardé pour ce script)
+  const autoName = () => `${(P.title || 'Scénario').trim()}${P.no ? ` n°${P.no}` : ''} - ${o.version === 'actors' ? 'comédiens' : 'technique'}${(L.skip || []).length ? ' - extrait' : ''}${o.colorNames ? ' - couleur' : ''}`;
+  const cleanName = (v) => v.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/\.pdf$/i, '').slice(0, 120);
+  const name = () => (cleanName(P.pdfName || '') || cleanName(autoName()) || slug(P.title)) + '.pdf';
+  const nameInp = h('input.inp', { name: 'pdfname', value: P.pdfName || autoName(), autocomplete: 'off', spellcheck: false, 'aria-label': 'Nom du fichier PDF',
+    oninput: (e) => { P.pdfName = e.target.value; if (!P.pdfName.trim()) delete P.pdfName; keepEmpty = !e.target.value; nameReset.hidden = !P.pdfName && !keepEmpty; save(); } });
+  let keepEmpty = false;
+  const nameReset = h('button.btn.small.ghost', { type: 'button', hidden: !P.pdfName, title: 'Revenir au nom du script', onclick: () => { delete P.pdfName; keepEmpty = false; nameInp.value = autoName(); nameReset.hidden = true; save(); } }, icon('undo', 14), h('span', {}, 'Nom du script'));
+  const nameClear = h('button.icon-btn.ex-name-x', { type: 'button', title: 'Tout effacer', 'aria-label': 'Effacer le nom', onclick: () => { nameInp.value = ''; delete P.pdfName; keepEmpty = true; nameReset.hidden = false; save(); nameInp.focus(); } }, icon('x', 16));
+  nameInp.placeholder = 'Nom du fichier (vide = nom du script)';
+  const nameBox = h('div.ex-name', {}, h('label.small.muted', {}, 'Nom du fichier'), h('div.ex-name-row', {}, nameInp, h('span.muted.small', {}, '.pdf'), nameClear), nameReset);
   const getBlob = async () => (await makePDF(opts())).output('blob');
   const canShare = !!navigator.canShare;
   const dl = async () => { try { download(await getBlob(), name()); } catch (e) { toast('PDF impossible : ' + e.message, { kind: 'err' }); } };
@@ -1311,6 +1372,7 @@ function renderExport(c) {
     h('h2', {}, 'Export PDF'),
     h('div.ex-grid', {},
       h('div.ex-opts', {},
+        nameBox,
         h('div.form', {},
           opt('Version', seg([['tech', 'Technique (tout)'], ['actors', 'Comédiens (sans Cam)']], () => o.version, (v) => { o.version = v; prefs.set('scriptVersion', v); })),
           opt('Format', seg([['A4', 'A4'], ['Letter', 'US Letter']], () => o.paper, (v) => { o.paper = v; P.settings.paperSize = v; })),

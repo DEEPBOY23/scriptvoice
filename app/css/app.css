@@ -939,3 +939,36 @@ button.cattag.act-who { cursor: pointer; }
 .folder-head .folder-more { position: static; margin-left: auto; }
 .folder > .lib { margin-top: 4px; }
 .folder-loose { font-size: 15px; margin: 8px 0 0; color: var(--muted); }
+
+/* Sous-dossiers Technique / Comédiens, couleur des copies */
+:root { --copy: #7d93a6; }
+:root[data-theme=dark], .dark { --copy: #9db3c8; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) { --copy: #9db3c8; } }
+.lib .card.is-copy { border-color: color-mix(in srgb, var(--copy) 70%, var(--line)); }
+.lib .card.is-copy .card-page { border-top: 6px solid var(--copy); }
+.sub { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); margin-top: 8px; }
+.sub-head { display: flex; align-items: center; gap: 12px; padding: 10px; cursor: pointer; list-style: none; min-height: 56px; }
+.sub-head::-webkit-details-marker { display: none; }
+.sub-ic { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; background: var(--surface2); font-size: 18px; flex: none; }
+.sub-t { flex: 1; min-width: 0; display: grid; }
+.sub-t b { font-size: 15.5px; } .sub-t > span:not(.minis) { color: var(--muted); font-size: 12.5px; }
+.minis { display: flex; gap: 3px; margin-top: 5px; flex-wrap: wrap; }
+.minis i { width: 14px; height: 18px; border-radius: 3px; background: var(--surface2); border: 1px solid var(--line2); border-top: 3px solid var(--line2); }
+.minis i.is-copy { border-top-color: var(--copy); }
+.sub-count { font-size: 12px; font-weight: 700; background: var(--surface2); border: 1px solid var(--line2); border-radius: 99px; padding: 3px 9px; color: var(--ink2); white-space: nowrap; }
+.sub-go { color: var(--muted); font-size: 20px; transition: transform .15s; }
+.sub[open] .sub-go { transform: rotate(90deg); }
+.sub > .lib { padding: 0 10px 10px; }
+.lib-rest { margin-top: 10px; }
+.rg-lab { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 12px 0 6px; }
+.rg-opts { display: grid; gap: 6px; } .rg-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.rg-opt { text-align: left; padding: 11px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); color: var(--ink); font: inherit; cursor: pointer; min-height: 44px; }
+.rg-opt.on { border-color: var(--accent); background: var(--accent-soft); }
+.rg-new .inp { width: 100%; }
+
+/* Numéro fixe des copies, nom du fichier PDF (1.22.0) */
+.card-no { display: inline-block; font-size: 12px; font-weight: 800; padding: 1px 7px; margin-right: 7px; border-radius: 6px; vertical-align: 2px; background: var(--surface2); border: 1px solid var(--line2); color: var(--ink2); font-variant-numeric: tabular-nums; }
+.card.is-copy .card-no { background: color-mix(in srgb, var(--copy) 22%, transparent); border-color: var(--copy); color: var(--ink); }
+.ex-name { display: grid; gap: 6px; justify-items: start; }
+.ex-name-row { display: flex; align-items: center; gap: 6px; width: 100%; }
+.ex-name-row .inp { flex: 1; min-width: 0; }
