@@ -972,3 +972,31 @@ button.cattag.act-who { cursor: pointer; }
 .ex-name { display: grid; gap: 6px; justify-items: start; }
 .ex-name-row { display: flex; align-items: center; gap: 6px; width: 100%; }
 .ex-name-row .inp { flex: 1; min-width: 0; }
+.lib-head { margin: 0 0 10px; } .lib-head .lib-title { margin: 0; }
+.folder-empty { margin: 2px 0 4px; }
+
+/* Couleur de la version technique : le turquoise des lignes caméra (1.22.1) */
+:root { --tech: #a8924f; }   /* jaune désaturé (cartes des scripts techniques) */
+:root[data-theme=dark] { --tech: #c4b07a; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) { --tech: #c4b07a; } }
+.lib .card.is-tech { border-color: color-mix(in srgb, var(--tech) 60%, var(--line)); }
+.lib .card.is-tech .card-page { border-top: 6px solid var(--tech); }   /* la bande du haut : turquoise pour le technique (même pour une copie, que son n° signale) */
+.cam-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.cam-chips .chip { font: inherit; font-size: 13px; padding: 6px 11px; border-radius: 99px; border: 1px solid color-mix(in srgb, var(--cam) 50%, var(--line2)); background: color-mix(in srgb, var(--cam) 10%, var(--surface)); color: var(--ink); cursor: pointer; min-height: 34px; }
+.card-alert { display: flex; align-items: center; gap: 4px; margin-top: 8px; padding: 4px 4px 4px 8px; border-radius: 8px; background: var(--warn-soft); border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); }
+.card-alert-t { flex: 1; min-width: 0; text-align: left; border: 0; background: none; color: var(--ink); font: inherit; font-size: 12.5px; cursor: pointer; padding: 2px 0; }
+.card-alert-x { border: 0; background: none; color: var(--muted); width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; cursor: pointer; flex: none; }
+.cam-pos { margin-bottom: 2px; }
+a.sub-head { color: inherit; text-decoration: none; border-radius: 12px; }
+a.sub-head:hover { background: var(--surface2); }
+.sub-crumb { font-size: 14px; color: var(--muted); margin: 4px 0 6px; }
+.sub-crumb a { color: var(--muted); text-decoration: none; } .sub-crumb a:hover { color: var(--ink); }
+.home-head h1 .sub-count { vertical-align: 4px; margin-left: 6px; }
+
+/* Déplacer une ligne dans Écrire */
+.row.mv-src { background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 6px; outline: 2px dashed color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
+.mv-here { display: block; width: 100%; margin: 6px 0; padding: 6px 10px; border: 1.5px dashed var(--accent); border-radius: 8px; background: var(--accent-soft); color: var(--accent); font: 600 13px var(--sans); text-align: left; cursor: pointer; }
+.mv-bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(76px + env(safe-area-inset-bottom)); z-index: 50; display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px; border-radius: 14px; background: var(--ink); color: var(--bg); box-shadow: var(--shadow); font-size: 14px; max-width: calc(100vw - 24px); }
+.mv-bar .btn { flex: none; }
+.mv-bar { width: min(520px, calc(100vw - 24px)); justify-content: space-between; bottom: calc(84px + env(safe-area-inset-bottom)); }
+.mv-bar .btn { background: var(--bg); color: var(--ink); border-color: transparent; }

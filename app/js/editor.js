@@ -215,6 +215,50 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     if (window.scrollY !== y) window.scrollTo(0, y);
     if (keepFocus) focus(keepFocus.id, keepFocus.pos);
     if (selecting) paintPicked();
+    if (moving) paintMove();
+  }
+
+  // ---- Déplacer une réplique (prénom + texte) ou une ligne : on la choisit, puis on touche « Ici »
+  let moving = null, mvBar = null;
+  const HEADS = ['scene', 'action', 'cam', 'transition', 'character'];
+  function unitRange(els, i) {
+    let s = i;
+    while (s > 0 && ['paren', 'dialogue'].includes(els[s].type)) s--;
+    if (els[s].type !== 'character') s = i;
+    let e = s;
+    if (els[s].type === 'character') while (['paren', 'dialogue'].includes(els[e + 1]?.type)) e++;
+    return [s, e];
+  }
+  function startMove(id) {
+    const els = P().elements, i = els.findIndex(x => x.id === id);
+    if (i < 0 || els[i].type === 'scene') return;
+    const [s, e] = unitRange(els, i);
+    moving = { ids: els.slice(s, e + 1).map(x => x.id) };
+    mvBar?.remove();
+    mvBar = h('div.mv-bar', { role: 'status' }, h('span', {}, 'Touchez « Ici » à l\'endroit où mettre la ligne.'), h('button.btn.small', { type: 'button', onclick: endMove }, 'Annuler'));
+    document.body.append(mvBar);
+    render();
+    setTimeout(() => root.querySelector('.row.mv-src')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50);
+  }
+  function endMove() { moving = null; mvBar?.remove(); mvBar = null; root.querySelectorAll('.mv-here').forEach(b => b.remove()); root.querySelectorAll('.mv-src').forEach(r => r.classList.remove('mv-src')); }
+  function paintMove() {
+    const els = P().elements;
+    const s = els.findIndex(x => x.id === moving.ids[0]); if (s < 0) return endMove();
+    const e = s + moving.ids.length - 1;
+    moving.ids.forEach(id => root.querySelector(`.row[data-id="${id}"]`)?.classList.add('mv-src'));
+    const here = (k) => h('button.mv-here', { type: 'button', onclick: () => moveTo(k) }, '↳ Ici');
+    els.forEach((x, k) => { if (HEADS.includes(x.type) && !(k === 0 && x.type === 'scene') && k !== s && k !== e + 1 && !(k > s && k <= e)) root.querySelector(`.row[data-id="${x.id}"]`)?.before(here(k)); });
+    if (e + 1 < els.length) root.querySelector(`.row[data-id="${els[els.length - 1].id}"]`)?.after(here(els.length));
+  }
+  function moveTo(k) {
+    const els = P().elements;
+    const s = els.findIndex(x => x.id === moving.ids[0]), n = moving.ids.length;
+    const block = els.splice(s, n);
+    if (k > s) k -= n;
+    els.splice(k, 0, ...block);
+    const id = block[0].id;
+    endMove(); change({ structural: true }); render(); toast('Ligne déplacée. Annulable avec la flèche ↶.');
+    setTimeout(() => root.querySelector(`.row[data-id="${id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60);
   }
 
   function ta(id) { return root.querySelector(`.row[data-id="${id}"] textarea`); }
@@ -615,9 +659,28 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     closeAc(); hideSel();
     const short = (t) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > 60 ? t.slice(0, 58) + '…' : t; };
     const after = (msg, focusId) => { change({ structural: true }); render(); toast(msg); if (focusId) setTimeout(() => root.querySelector(`.row[data-id="${focusId}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 60); };
+    // nouvelle ligne CAM (mouvement de caméra), juste après la réplique / l'action / l'en-tête de scène
+    const addCam = async (afterId) => {
+      const CAMS = ['Plan large', 'Plan serré', 'Gros plan', 'Travelling avant', 'Travelling arrière', 'Panoramique', 'Caméra portée', 'Plan fixe', 'Contrechamp', 'Plongée', 'Contre-plongée'];
+      const inp = h('input.inp', { name: 'cam', placeholder: 'Ex. : Travelling avant lent sur Flore', autocomplete: 'off', 'aria-label': 'Mouvement de caméra' });
+      const chips = h('div.cam-chips', {}, ...CAMS.map(c => h('button.chip', { type: 'button', onclick: () => { inp.value = inp.value.trim() ? inp.value.trim() + ', ' + c.toLowerCase() : c; inp.focus(); } }, c)));
+      const isScene = P().elements.find(x => x.id === afterId)?.type === 'scene';
+      let where = 'below';
+      const segb = (w, l) => h('button', { type: 'button', class: w === where ? 'on' : '', onclick: (ev) => { where = w; ev.currentTarget.parentNode.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === ev.currentTarget)); } }, l);
+      const pos = isScene ? null : h('div.seg.small.cam-pos', { role: 'group', 'aria-label': 'Position' }, segb('above', '↑ Au-dessus de la ligne'), segb('below', '↓ En dessous'));
+      const v = await modal('Mouvement de caméra', h('div.form', {}, h('p.small.muted', {}, 'Ajouté en ligne CAM. Visible dans la version technique, masqué pour les comédiens.'), pos, inp, chips),
+        [{ label: 'Annuler', value: null }, { label: 'Ajouter', primary: true, collect: d => d.querySelector('[name=cam]').value.trim() }]);
+      if (!v) return;
+      const q = P(), b = q.elements[0]?.id === afterId || q.elements.find(x => x.id === afterId)?.type === 'scene' ? null : blockOf(q, afterId);
+      const at = b ? (where === 'above' ? b.start : b.end + 1) : q.elements.findIndex(x => x.id === afterId) + 1;
+      const c = el('cam', v.replace(/^cam\s*[—:-]\s*/i, ''));
+      q.elements.splice(at, 0, c);
+      after(version() === 'actors' ? 'Mouvement de caméra ajouté (visible en version Technique).' : 'Mouvement de caméra ajouté.', c.id);
+    };
     if (e.type === 'scene') {
       const s = scenesOf(p).find(x => x.id === e.id), n = s ? s.end - s.start : 0;
       return actionSheet('Scène', displayText(p, e) || 'Scène sans titre', [
+        { label: 'Ajouter un mouvement de caméra', icon: 'video', run: () => addCam(e.id) },
         { label: 'Dupliquer la scène', icon: 'plus', run: () => { const nid = duplicateScene(P(), e.id); if (nid) after('Scène dupliquée (la copie est juste après).', nid); } },
         { label: 'Supprimer la scène', icon: 'trash', danger: true, run: async () => {
           if (!(await confirmBox('Supprimer cette scène ?', `${displayText(p, e) || 'Scène'} et tout son contenu (${n} élément${n > 1 ? 's' : ''}). Annulable avec la flèche ↶.`, 'Supprimer', true))) return;
@@ -632,6 +695,8 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     const kind = e.type === 'dialogue' ? 'la réplique' : e.type === 'action' ? 'l\'action' : e.type === 'transition' ? 'la transition' : 'la ligne';
     const title = e.type === 'dialogue' ? `Réplique${who ? ' de ' + who.name : ''}` : TYPE_LABELS[e.type] || 'Ligne';
     actionSheet(title, short(displayText(p, e)), [
+      { label: 'Ajouter un mouvement de caméra', icon: 'video', run: () => addCam(e.id) },
+      { label: 'Déplacer ' + kind + '…', icon: 'grip', run: () => startMove(orig.id) },
       { label: 'Dupliquer ' + kind, icon: 'plus', run: () => { const nid = duplicateBlock(P(), e.id); if (nid) after('Copie ajoutée juste en dessous.', nid); } },
       { label: 'Copier le texte', icon: 'file', run: async () => { try { await navigator.clipboard.writeText(e.text || ''); toast('Texte copié.'); } catch { toast('Copie impossible ici.', { kind: 'err' }); } } },
       { label: orig.shot ? `Numéro de plan [${orig.shot}]…` : 'Numéro de plan…', icon: 'hash', run: () => editShot(orig) },

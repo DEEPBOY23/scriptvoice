@@ -19,7 +19,7 @@ async function shareOrDownload(blob, name) {
 export async function sendProjects(projects) {
   if (!projects.length) return toast('Aucun projet à envoyer.');
   const drafts = await store.getKV('drafts', []);     // les brouillons voyagent avec la synchro
-  const blob = new Blob([JSON.stringify({ format: 'scriptvoice-sync', version: 1, exportedAt: Date.now(), projects, drafts })], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ format: 'scriptvoice-sync', version: 1, exportedAt: Date.now(), projects, drafts, folders: await store.getKV('folders', []) })], { type: 'application/json' });
   const name = (projects.length === 1 ? slug(projects[0].title) : 'scriptvoice-' + new Date().toISOString().slice(0, 10)) + '.svproj';
   if (await shareOrDownload(blob, name)) { projects.forEach(mark); toast(`${projects.length} projet${projects.length > 1 ? 's' : ''} prêt${projects.length > 1 ? 's' : ''} à ouvrir sur l'autre appareil.`); }
 }

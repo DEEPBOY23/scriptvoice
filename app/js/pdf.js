@@ -28,6 +28,7 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
     tintAct = false,            // + lignes ACT surlignées (couleur de qui fait l'action)
     tintReact = false,          // + lignes REACT surlignées (couleur de qui réagit)
     tintAlpha = 0.2,            // force du surlignage (0,1 léger … 0,6 fort)
+    onlyChar = null,            // PDF pour un comédien : seul ce rôle est surligné (même en noir et blanc)
     tags = true,                // sigles « ACT » / « REACT » dans la marge
     version = 'tech',           // 'tech' (tout) ou 'actors' (sans les lignes Cam)
     camColor = '#0f8b8d',       // couleur des lignes Cam
@@ -114,8 +115,9 @@ export function buildPDF(JsPDF, fonts, p, opts = {}) {
       // surlignage, au choix : répliques, ACT, REACT (chacun à la couleur de qui le porte ; ACT sans personnage : gris)
       const own = ln.owner || (['dialogue', 'paren'].includes(ln.type) ? speaker : null);
       const want = ln.cat === 'action' ? tintAct : ln.cat === 'reaction' ? tintReact : tintLines && ['dialogue', 'paren'].includes(ln.type);
-      const hl = want && (own && tintFor[own] ? tintFor[own] : ln.cat ? greyTint : null);
-      if (colorNames && hl) {
+      const hl = onlyChar ? (own === onlyChar && (['dialogue', 'paren'].includes(ln.type) || ln.cat) ? (colorNames && tintFor[own] ? tintFor[own] : greyTint) : null)
+        : want && (own && tintFor[own] ? tintFor[own] : ln.cat ? greyTint : null);
+      if ((colorNames || onlyChar) && hl) {
         doc.setFillColor(...hl);
         doc.rect(lineX(ln) - 0.05, G.top + row * G.line + 0.01, ln.text.length * CW + 0.1, G.line, 'F');
       }

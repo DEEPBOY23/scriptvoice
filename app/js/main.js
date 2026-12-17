@@ -25,7 +25,7 @@ let fontsB64 = null;
 // Thème
 // « Mes couleurs » : null = couleur d'origine (qui suit le thème clair / sombre)
 const MY_COLORS = [
-  ['cam', 'Lignes Cam (caméra)', 'CAM — Travelling lent vers Marius'],
+  ['cam', 'Mouvements de caméra (lignes CAM)', 'Travelling lent vers Marius'],
   ['act', 'Actions (ACT)', 'Amandine coupe le micro de son téléphone.'],
   ['react', 'Réactions (REACT)', 'Amandine souffle par le nez.'],
   ['tone', 'Ton (avant une réplique)', '(sèche)'],
@@ -103,10 +103,15 @@ addEventListener('keydown', (ev) => {
 // Routeur
 function route() {
   editor?.selectMode(false);
+  document.querySelector('.mv-bar')?.remove();
   const m = location.hash.match(/^#\/p\/([^/]+)(?:\/(\w+))?/);
   if (m) return openProject(m[1], m[2] || 'write');
-  P = null; return renderHome();
+  const f = location.hash.match(/^#\/f\/([^/]+)\/(tech|actors)$/);
+  P = null;
+  if (f) return renderSub(decodeURIComponent(f[1]), f[2]);
+  return renderHome();
 }
+const refreshView = () => route();   // réaffiche l'écran courant (accueil ou page d'un sous-dossier)
 addEventListener('hashchange', route);
 const go = (hash) => { if (location.hash !== hash) location.hash = hash; else route(); };
 
@@ -116,6 +121,8 @@ async function renderHome() {
   document.title = 'SCRIPTVOICE';
   const trash = await store.listTrash();
   const list = (await store.listProjects()).sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));   // épinglés en haut
+  await loadFolders();
+  projIndex = new Map(list.map(p => [p.id, p]));
   // copies faites avant les numéros (1.21.0) : on leur donne leur numéro fixe une fois pour toutes
   for (const c of list.filter(x => x.duplicatedFrom && !x.no).sort((a, b) => a.createdAt - b.createdAt)) {
     const src = list.find(x => x.id === c.duplicatedFrom);
@@ -174,23 +181,35 @@ async function renderHome() {
         h('div.home-actions', {}, btn('Nouveau projet', newProjectDialog, { icon: 'plus', cls: 'primary' }), btn('Synchroniser', () => syncDialog({ onReceive: importFile }), { icon: 'sync' }), btn('Ouvrir un fichier', () => file.click(), { icon: 'upload' }), file)),
       q,
       draftsBox,
-      h('h2.lib-title', {}, 'Scripts'),
+      h('div.drafts-head.lib-head', {}, h('h2.lib-title', {}, 'Scripts'),
+        h('button.btn.small', { type: 'button', onclick: newFolder }, icon('folder', 14), h('span', {}, 'Nouveau dossier'))),
       grid,
       trash.length ? h('button.btn.ghost.trash-btn', { onclick: () => trashDialog(trash) }, icon('trash', 16), h('span', {}, `Corbeille (${trash.length})`)) : null,
       h('p.foot', {}, 'Données stockées sur cet appareil uniquement · aucun compte · aucune télémétrie')));
   fill(); fillDrafts();
 }
 
+let projIndex = new Map();
+// version comédiens faite à partir d'un script technique : prévient si le technique a été modifié depuis
+function techChanged(p) {
+  if (p.kind !== 'actors' || !p.duplicatedFrom) return null;
+  const src = projIndex.get(p.duplicatedFrom);
+  return src && src.kind === 'tech' && src.updatedAt > (p.srcAt || p.createdAt) ? src : null;
+}
 function card(p) {
+  const src = techChanged(p);
   const sc = scenesOf(p).filter(s => s.id).length;
-  const c = h('a.card', { href: `#/p/${p.id}/write`, class: [p.pinned ? 'pinned' : '', p.duplicatedFrom ? 'is-copy' : ''].join(' ').trim() },
+  const c = h('a.card', { href: `#/p/${p.id}/write`, class: [p.pinned ? 'pinned' : '', p.duplicatedFrom ? 'is-copy' : '', p.kind === 'tech' ? 'is-tech' : ''].join(' ').trim() },
     p.pinned ? h('span.card-pin', { title: 'Épinglé', 'aria-label': 'Épinglé' }, icon('pin', 14)) : null,
     h('button.card-more', { type: 'button', title: 'Épingler, mettre à la corbeille…', 'aria-label': 'Plus d\'actions', onclick: (ev) => { ev.preventDefault(); ev.stopPropagation(); cardMenu(p); } }, icon('dots', 18)),
     h('div.card-page', { 'aria-hidden': 'true' }, (p.kind === 'actors' ? p.elements.filter(e => e.type !== 'cam') : p.elements).slice(0, 7).map(e => h('div', { class: 'mini-' + e.type }, displayText(p, e).slice(0, 40)))),
     h('div.card-body', {},
       h('h3', {}, p.no ? h('span.card-no', { title: p.no === 1 ? 'Original (n°1)' : `Copie n°${p.no}` }, `n°${p.no}`) : null, p.title || 'Sans titre'),
       h('p.muted', {}, [`${sc} scène${sc > 1 ? 's' : ''}`, `${p.characters.length} perso.`, `≈ ${fmtDuration(estimateDuration(p))}`].join(' · ')),
-      h('p.card-foot', {}, h('span.muted', {}, fmtDate(p.updatedAt)))));
+      h('p.card-foot', {}, h('span.muted', {}, fmtDate(p.updatedAt))),
+      src ? h('div.card-alert', {},
+        h('button.card-alert-t', { type: 'button', title: 'Ouvrir le script technique', onclick: (ev) => { ev.preventDefault(); ev.stopPropagation(); go(`#/p/${src.id}/write`); } }, `⚠️ Le technique « ${src.title} » a changé depuis`),
+        h('button.card-alert-x', { type: 'button', title: 'Masquer cette alerte', 'aria-label': 'Masquer l\'alerte', onclick: async (ev) => { ev.preventDefault(); ev.stopPropagation(); p.srcAt = src.updatedAt; await store.putProject(p); toast('Alerte masquée. Elle reviendra si le technique change encore.'); refreshView(); } }, icon('x', 14))) : null));
   // appui long (ou clic droit) : épingler / supprimer
   onLongPress(c, () => cardMenu(p));
   return c;
@@ -201,10 +220,10 @@ async function trashDialog(items) {
   const box = h('div.trash-list');
   const fill = () => box.replaceChildren(...(items.length ? items.map(p => h('div.trash-row', {},
     h('div.trash-txt', {}, h('b', {}, p.title || 'Sans titre'), h('small.muted', {}, `supprimé ${fmtDate(p.trashedAt)} · effacé dans ${days(p)} jour${days(p) > 1 ? 's' : ''}`)),
-    h('button.btn.small', { onclick: async () => { await store.restoreProject(p); items.splice(items.indexOf(p), 1); fill(); toast(`« ${p.title} » est revenu dans vos scénarios.`); renderHome(); } }, icon('undo', 14), h('span', {}, 'Restaurer')),
+    h('button.btn.small', { onclick: async () => { await store.restoreProject(p); items.splice(items.indexOf(p), 1); fill(); toast(`« ${p.title} » est revenu dans vos scénarios.`); refreshView(); } }, icon('undo', 14), h('span', {}, 'Restaurer')),
     h('button.btn.small.danger', { onclick: async () => {
       if (!(await confirmBox('Effacer pour de bon ?', `« ${p.title || 'Sans titre'} » sera effacé de cet appareil. Impossible de le récupérer ensuite.`, 'Effacer définitivement', true))) return;
-      await store.deleteProject(p); items.splice(items.indexOf(p), 1); fill(); renderHome();
+      await store.deleteProject(p); items.splice(items.indexOf(p), 1); fill(); refreshView();
     } }, icon('trash', 14), h('span', {}, 'Effacer')))) : [h('p.muted', {}, 'La corbeille est vide.')]));
   fill();
   await modal('Corbeille', h('div', {}, h('p.small.muted', {}, `Les scripts supprimés restent ici ${TRASH_DAYS} jours, puis sont effacés automatiquement.`), box), [{ label: 'Fermer', value: null, primary: true }]);
@@ -217,7 +236,7 @@ function cardMenu(p) {
       if (p.pinned) delete p.pinned; else p.pinned = true;
       await store.putProject(p);                 // la date de modification ne change pas
       toast(p.pinned ? `« ${p.title} » est épinglé en haut.` : `« ${p.title} » n'est plus épinglé.`);
-      renderHome();
+      refreshView();
     } },
     { label: 'Dupliquer (nouvelle version)', icon: 'copy', run: () => duplicateProject(p) },
     { label: p.folder ? `Ranger dans… (${p.folder}${p.kind ? ' › ' + KINDS[p.kind].label : ''})` : 'Ranger dans…', icon: 'folder', run: () => moveToFolder(p) },
@@ -225,18 +244,22 @@ function cardMenu(p) {
       const v = await modal('Renommer le scénario', h('input.inp', { name: 't', value: p.title || '', autocomplete: 'off', 'aria-label': 'Nouveau titre' }), [{ label: 'Annuler', value: null }, { label: 'Renommer', primary: true, collect: d => d.querySelector('[name=t]').value.trim() }]);
       if (!v || v === p.title) return;
       p.title = v; p.updatedAt = Date.now(); await store.putProject(p);
-      toast(`Renommé en « ${v} ».`); renderHome();
+      toast(`Renommé en « ${v} ».`); refreshView();
     } },
     { label: 'Mettre à la corbeille', icon: 'trash', danger: true, run: async () => {
       await store.trashProject(p);
-      toast(`« ${p.title || 'Sans titre'} » est dans la corbeille (30 jours).`, { action: { label: 'Annuler', run: async () => { await store.restoreProject(p); renderHome(); } } });
-      renderHome();
+      toast(`« ${p.title || 'Sans titre'} » est dans la corbeille (30 jours).`, { action: { label: 'Annuler', run: async () => { await store.restoreProject(p); refreshView(); } } });
+      refreshView();
     } },
   ]);
 }
 
 // ---- Dossiers et versions ------------------------------------------------
-const folderNames = (list) => [...new Set(list.map(p => p.folder).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr', { numeric: true, sensitivity: 'base' }));
+// dossiers vides créés depuis l'accueil : gardés à part (kv 'folders'), les autres viennent des scripts
+let emptyFolders = [];
+const loadFolders = async () => { emptyFolders = await store.getKV('folders', []); };
+const saveFolders = (a) => { emptyFolders = [...new Set(a.filter(Boolean))]; return store.setKV('folders', emptyFolders); };
+const folderNames = (list) => [...new Set([...list.map(p => p.folder), ...emptyFolders].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr', { numeric: true, sensitivity: 'base' }));
 
 async function askName(title, value, okLabel, hint) {
   return modal(title, h('div', {}, hint ? h('p.small.muted', {}, hint) : null, h('input.inp', { name: 't', value, autocomplete: 'off', 'aria-label': title })),
@@ -259,35 +282,50 @@ async function duplicateProject(p) {
   if (!p.no) { p.no = 1; p.family = fam; await store.putProject(p); }
   const no = Math.max(1, ...all.map(x => Math.max(x.no || 1, x.familyMax || 1))) + 1;
   p.familyMax = no; await store.putProject(p);
-  Object.assign(c, { id: uid('p_'), title: v, createdAt: Date.now(), updatedAt: Date.now(), duplicatedFrom: p.id, family: fam, no });
+  Object.assign(c, { id: uid('p_'), title: v, createdAt: Date.now(), updatedAt: Date.now(), duplicatedFrom: p.id, family: fam, no, srcAt: p.updatedAt });
   delete c.familyMax; delete c.pdfName;
   delete c.pinned; delete c.pasteWork; delete c.fromDraft; delete c.trashedAt;
   await store.putProject(c);
   toast(`Copie n°${no} « ${v} » créée${c.folder ? ` dans « ${c.folder} »` : ''}. L'original est intact.`);
-  renderHome();
+  refreshView();
 }
 
 const KINDS = { tech: { label: 'Version technique', short: 'Technique', ico: '🎬', sub: 'Avec les mouvements de caméra' }, actors: { label: 'Version comédiens', short: 'Comédiens', ico: '🎭', sub: 'Sans les lignes caméra' } };
 
 // intérieur d'un dossier : sous-dossiers Technique / Comédiens (nombre + miniatures visibles fermés), puis les autres scripts
 function folderInside(n, its, searching) {
-  if (!its.length) return [h('p.muted.small', {}, 'Dossier vide.')];
-  const closed = new Set(prefs.get('subsOpen', []));
+  if (!its.length) return [h('p.muted.small.folder-empty', {}, 'Dossier vide. Pour y mettre un script : ⋯ sur le script → « Ranger dans… ».')];
   const subs = Object.entries(KINDS).map(([k, K]) => {
     const ks = its.filter(p => p.kind === k);
     if (!ks.length) return null;
-    const key = n + '|' + k;
-    const d = h('details.sub', { open: searching || closed.has(key) },
-      h('summary.sub-head', {}, h('span.sub-ic', { 'aria-hidden': 'true' }, K.ico),
-        h('span.sub-t', {}, h('b', {}, K.label), h('span', {}, K.sub),
-          h('span.minis', { 'aria-hidden': 'true' }, ...ks.slice(0, 12).map(p => h('i', { class: p.duplicatedFrom ? 'is-copy' : '' })))),
-        h('span.sub-count', {}, `${ks.length} script${ks.length > 1 ? 's' : ''}`), h('span.sub-go', { 'aria-hidden': 'true' }, '›')),
-      h('div.lib', {}, ...ks.map(card)));
-    d.addEventListener('toggle', () => { if (searching) return; const c = new Set(prefs.get('subsOpen', [])); d.open ? c.add(key) : c.delete(key); prefs.set('subsOpen', [...c]); });
+    const head = h('a.sub-head', { href: `#/f/${encodeURIComponent(n)}/${k}` }, h('span.sub-ic', { 'aria-hidden': 'true' }, K.ico),
+      h('span.sub-t', {}, h('b', {}, K.label), h('span', {}, K.sub),
+        h('span.minis', { 'aria-hidden': 'true' }, ...ks.slice(0, 12).map(p => h('i', { class: p.duplicatedFrom ? 'is-copy' : '' })))),
+      h('span.sub-count', {}, `${ks.length} script${ks.length > 1 ? 's' : ''}`), h('span.sub-go', { 'aria-hidden': 'true' }, '›'));
+    // en recherche : les scripts trouvés s'affichent directement sous le sous-dossier
+    const d = h('div.sub', { class: 'sub-' + k }, head, searching ? h('div.lib', {}, ...ks.map(card)) : null);
     return d;
   }).filter(Boolean);
   const rest = its.filter(p => !KINDS[p.kind]);
   return [...subs, ...(rest.length ? [h('div.lib', { class: subs.length ? 'lib-rest' : '' }, ...rest.map(card))] : [])];
+}
+
+// page d'un sous-dossier : « Le micro › Version comédiens », toutes ses cartes
+async function renderSub(n, k) {
+  const K = KINDS[k];
+  const list = await store.listProjects();
+  await loadFolders();
+  projIndex = new Map(list.map(p => [p.id, p]));
+  const ks = list.filter(p => p.folder === n && p.kind === k).sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.updatedAt - a.updatedAt);
+  document.title = `${K.short} · ${n} — SCRIPTVOICE`;
+  app.className = 'app home';
+  app.replaceChildren(
+    h('header.topbar', {}, h('a.icon-btn', { href: '#/', 'aria-label': 'Retour à l\'accueil', title: 'Retour à l\'accueil' }, icon('back')), h('div.brand', {}, h('span.logo', { 'aria-hidden': 'true' }), 'SCRIPTVOICE'), h('div.spacer'), themeBtn()),
+    h('main.home-main', {},
+      h('nav.sub-crumb', {}, h('a', { href: '#/' }, '📁 ' + n), h('span', { 'aria-hidden': 'true' }, ' › '), h('b', {}, `${K.ico} ${K.label}`)),
+      h('div.home-head', {}, h('h1', {}, K.label, ' ', h('span.sub-count', {}, `${ks.length} script${ks.length > 1 ? 's' : ''}`))),
+      ks.length ? h('div.lib', {}, ...ks.map(card)) : h('div.lib-empty', {}, h('p', {}, 'Plus aucun script ici.'), h('a.btn', { href: '#/' }, 'Retour à l\'accueil'))));
+  scrollTo(0, 0);
 }
 
 async function moveToFolder(p) {
@@ -312,8 +350,20 @@ async function moveToFolder(p) {
   if (folder) p.folder = folder; else delete p.folder;
   if (kind) p.kind = kind; else delete p.kind;
   await store.putProject(p);
+  if (folder && !emptyFolders.includes(folder)) await saveFolders([...emptyFolders, folder]);   // un dossier reste tant qu'on ne le retire pas
   toast(folder ? `« ${p.title} » rangé dans « ${folder}${kind ? ' › ' + KINDS[kind].short : ''} ».` : `« ${p.title} » est hors dossier.`);
-  renderHome();
+  refreshView();
+}
+
+async function newFolder() {
+  const n = await askName('Nouveau dossier', '', 'Créer', 'Par exemple le nom du film. Vous y rangerez vos scripts avec ⋯ → « Ranger dans… ».');
+  if (!n) return;
+  const list = await store.listProjects();
+  const ex = folderNames(list).find(x => x.localeCompare(n, 'fr', { sensitivity: 'base' }) === 0);
+  if (ex) return toast(`Le dossier « ${ex} » existe déjà.`);
+  await saveFolders([...emptyFolders, n]);
+  const c = new Set(prefs.get('foldersClosed', [])); c.delete(n); prefs.set('foldersClosed', [...c]);
+  toast(`Dossier « ${n} » créé.`); refreshView();
 }
 
 function folderMenu(n, list) {
@@ -323,12 +373,15 @@ function folderMenu(n, list) {
       const v = await askName('Renommer le dossier', n, 'Renommer');
       if (!v || v === n) return;
       for (const p of its) { p.folder = v; await store.putProject(p); }
-      toast(`Dossier renommé en « ${v} ».`); renderHome();
+      if (emptyFolders.includes(n)) await saveFolders(emptyFolders.map(x => x === n ? v : x));
+      toast(`Dossier renommé en « ${v} ».`); refreshView();
     } },
     { label: 'Retirer le dossier (garder les scripts)', icon: 'trash', danger: true, run: async () => {
+      const wasEmpty = emptyFolders.includes(n);
       for (const p of its) { delete p.folder; await store.putProject(p); }
-      toast(`Dossier « ${n} » retiré. Les ${its.length} script(s) sont « Hors dossier ».`, { action: { label: 'Annuler', run: async () => { for (const p of its) { p.folder = n; await store.putProject(p); } renderHome(); } } });
-      renderHome();
+      if (wasEmpty) await saveFolders(emptyFolders.filter(x => x !== n));
+      toast(its.length ? `Dossier « ${n} » retiré. Les ${its.length} script(s) sont « Hors dossier ».` : `Dossier « ${n} » retiré.`, { action: { label: 'Annuler', run: async () => { for (const p of its) { p.folder = n; await store.putProject(p); } if (wasEmpty) await saveFolders([...emptyFolders, n]); refreshView(); } } });
+      refreshView();
     } },
   ]);
 }
@@ -368,6 +421,7 @@ async function importFile(f) {
       const list = d.format === 'scriptvoice-sync' ? d.projects : d.format === 'scriptvoice-backup' ? [d.project] : null;
       if (!list) throw new Error('Ce fichier n\'est pas une sauvegarde SCRIPTVOICE.');
       const nd = await mergeDrafts(d.drafts);
+      if (Array.isArray(d.folders)) await saveFolders([...await store.getKV('folders', []), ...d.folders]);
       const r = await receiveProjects(list, (x) => ({ ...x, settings: { ...defaultSettings(), ...(x.settings || {}) } }));
       toast('Synchro : ' + syncSummary(r) + (nd ? `, ${nd} brouillon${nd > 1 ? 's' : ''}` : '') + '.', { ms: 5000 });
       if (P && list.some(x => x.id === P.id)) P = null;
@@ -493,7 +547,7 @@ async function openSettings() {
     h('label.fld-l', {}, h('span', {}, 'Format de papier par défaut'), paper),
     aiBox,
     h('h4', {}, 'Couleurs'),
-    h('button.btn.small', { type: 'button', onclick: () => openColors() }, icon('spark', 14), h('span', {}, 'Mes couleurs (Cam, ACT, REACT, plans, scènes)…')),
+    h('button.btn.small', { type: 'button', onclick: () => openColors() }, icon('spark', 14), h('span', {}, 'Mes couleurs (mouvements de caméra, ACT, REACT, plans, scènes)…')),
     h('h4', {}, 'Mise à jour'),
     h('div.upd-row', {}, h('span.small.muted', {}, `Version installée : ${appVersion() || '—'}`),
       h('button.btn.small', { type: 'button', onclick: () => updateApp() }, icon('sync', 14), h('span', {}, 'Mettre à jour l\'appli'))),
@@ -1164,7 +1218,7 @@ function renderChars(c) {
     h('fieldset.fld-l', {}, h('legend', {}, 'Les prénoms de ce projet sont…'),
       h('div.seg.small', {}, ['provisoire', 'définitif'].map(k => h('button', { class: P.nameKind === k ? 'on' : '', onclick: () => { P.nameKind = k; change({}); renderTab(); } }, k === 'provisoire' ? 'Provisoires' : 'Définitifs')))),
     h('label.check', {}, h('input', { type: 'checkbox', checked: prefs.get('colorNames', true), onchange: (e) => { prefs.set('colorNames', e.target.checked); applyNameColors(); } }), h('span', {}, 'Afficher les noms en couleur à l\'écran')),
-    h('button.btn.small', { type: 'button', onclick: () => openColors() }, icon('spark', 14), h('span', {}, 'Mes couleurs (Cam, ACT, REACT, plans, scènes)…')),
+    h('button.btn.small', { type: 'button', onclick: () => openColors() }, icon('spark', 14), h('span', {}, 'Mes couleurs (mouvements de caméra, ACT, REACT, plans, scènes)…')),
     h('p.muted.small', {}, 'Chaque personnage a un identifiant indépendant de son nom : renommer met à jour tout le scénario, et l\'ancien prénom reste reconnu à l\'oral.'),
     list, add));
 }
@@ -1262,7 +1316,7 @@ function renderExport(c) {
   const L = (P.settings.layout ||= {});
   L.title ||= {};
   const T = L.title;
-  const o = { paper: P.settings.paperSize || 'A4', titlePage: L.titlePage ?? true, includeNotes: false, sceneNumbers: L.sceneNumbers ?? false, colorNames: prefs.get('exportColor', false), tintLines: prefs.get('exportTint', false), tintAct: prefs.get('exportTintAct', false), tintReact: prefs.get('exportTintReact', false), tintAlpha: prefs.get('exportTintAlpha', 0.2), version: prefs.get('scriptVersion', 'tech'), camColor: myColors().cam || '#0f8b8d', myColors: myColors() };
+  const o = { paper: P.settings.paperSize || 'A4', titlePage: L.titlePage ?? true, includeNotes: false, sceneNumbers: L.sceneNumbers ?? false, colorNames: prefs.get('exportColor', false), tintLines: prefs.get('exportTint', false), tintAct: prefs.get('exportTintAct', false), tintReact: prefs.get('exportTintReact', false), tintAlpha: prefs.get('exportTintAlpha', 0.2), version: prefs.get('scriptVersion', 'tech'), camColor: myColors().cam || '#0f8b8d', myColors: myColors(), onlyChar: null };
   if (!P.author && prefs.get('author', '')) P.author = prefs.get('author', '');
   const today = () => 'Le ' + new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
   // concept et signature : réglages gardés pour tous les épisodes (préférences de l'appareil)
@@ -1285,7 +1339,7 @@ function renderExport(c) {
   }, 180); };
   const upd = refresh;
   // nom du fichier : proposé à partir du nom du script, modifiable ou effaçable entièrement (gardé pour ce script)
-  const autoName = () => `${(P.title || 'Scénario').trim()}${P.no ? ` n°${P.no}` : ''} - ${o.version === 'actors' ? 'comédiens' : 'technique'}${(L.skip || []).length ? ' - extrait' : ''}${o.colorNames ? ' - couleur' : ''}`;
+  const autoName = () => `${(P.title || 'Scénario').trim()}${P.no ? ` n°${P.no}` : ''} - ${o.version === 'actors' ? 'comédiens' : 'technique'}${(L.skip || []).length ? ' - extrait' : ''}${o.colorNames ? ' - couleur' : ''}${o.onlyChar ? ' - ' + (P.characters.find(c => c.id === o.onlyChar)?.name || '') : ''}`;
   const cleanName = (v) => v.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/\.pdf$/i, '').slice(0, 120);
   const name = () => (cleanName(P.pdfName || '') || cleanName(autoName()) || slug(P.title)) + '.pdf';
   const nameInp = h('input.inp', { name: 'pdfname', value: P.pdfName || autoName(), autocomplete: 'off', spellcheck: false, 'aria-label': 'Nom du fichier PDF',
@@ -1368,12 +1422,18 @@ function renderExport(c) {
     h('p.small.muted', {}, 'Les prénoms sont toujours en couleur, y compris devant les ACT et les REACT. Surligner en plus :'),
     tchk('tintLines', 'exportTint', 'Les répliques'), tchk('tintAct', 'exportTintAct', 'Toutes les ACT'), tchk('tintReact', 'exportTintReact', 'Toutes les REACT'), alpha);
 
+  // PDF pour un comédien : seul son rôle est surligné (répliques, ACT, REACT)
+  const actorSel = h('select.inp', { 'aria-label': 'Pour quel comédien', onchange: (e) => { o.onlyChar = e.target.value || null; actorHint.hidden = !o.onlyChar; upd(); } },
+    h('option', { value: '' }, 'Tout le monde (aucun rôle mis en avant)'), ...P.characters.map(ch => h('option', { value: ch.id }, ch.name)));
+  const actorHint = h('p.small.muted', { hidden: true }, 'Seul ce rôle est surligné : ses répliques, ses ACT et ses REACT. Dans sa couleur en version couleur, en gris clair en noir et blanc.');
+
   c.replaceChildren(h('div.panel.export', {},
     h('h2', {}, 'Export PDF'),
     h('div.ex-grid', {},
       h('div.ex-opts', {},
         nameBox,
         h('div.form', {},
+          opt('Pour un comédien', h('div', {}, actorSel, actorHint)),
           opt('Version', seg([['tech', 'Technique (tout)'], ['actors', 'Comédiens (sans Cam)']], () => o.version, (v) => { o.version = v; prefs.set('scriptVersion', v); })),
           opt('Format', seg([['A4', 'A4'], ['Letter', 'US Letter']], () => o.paper, (v) => { o.paper = v; P.settings.paperSize = v; })),
           opt('Couleurs', h('div.form', {}, seg([[false, 'Noir et blanc'], [true, 'En couleur']], () => o.colorNames, (v) => { o.colorNames = v; prefs.set('exportColor', v); tint.hidden = !v; }), tint))),
