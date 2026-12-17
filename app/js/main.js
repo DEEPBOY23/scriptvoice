@@ -220,7 +220,7 @@ async function trashDialog(items) {
   const box = h('div.trash-list');
   const fill = () => box.replaceChildren(...(items.length ? items.map(p => h('div.trash-row', {},
     h('div.trash-txt', {}, h('b', {}, p.title || 'Sans titre'), h('small.muted', {}, `supprimé ${fmtDate(p.trashedAt)} · effacé dans ${days(p)} jour${days(p) > 1 ? 's' : ''}`)),
-    h('button.btn.small', { onclick: async () => { await store.restoreProject(p); items.splice(items.indexOf(p), 1); fill(); toast(`« ${p.title} » est revenu dans vos scénarios.`); refreshView(); } }, icon('undo', 14), h('span', {}, 'Restaurer')),
+    h('button.btn.small', { onclick: async () => { await restoreScript(p); items.splice(items.indexOf(p), 1); fill(); toast(`« ${p.title} » est revenu dans vos scénarios.`); refreshView(); } }, icon('undo', 14), h('span', {}, 'Restaurer')),
     h('button.btn.small.danger', { onclick: async () => {
       if (!(await confirmBox('Effacer pour de bon ?', `« ${p.title || 'Sans titre'} » sera effacé de cet appareil. Impossible de le récupérer ensuite.`, 'Effacer définitivement', true))) return;
       await store.deleteProject(p); items.splice(items.indexOf(p), 1); fill(); refreshView();
@@ -239,6 +239,7 @@ function cardMenu(p) {
       refreshView();
     } },
     { label: 'Dupliquer (nouvelle version)', icon: 'copy', run: () => duplicateProject(p) },
+    p.no ? { label: `Changer le numéro (n°${p.no})…`, icon: 'hash', run: () => changeNo(p) } : null,
     { label: p.kind === 'tech' ? '✓ Version technique (retirer)' : 'Classer en version technique', icon: 'video', run: () => setKind(p, 'tech') },
     { label: p.kind === 'actors' ? '✓ Version comédiens (retirer)' : 'Classer en version comédiens', icon: 'users', run: () => setKind(p, 'actors') },
     { label: p.folder ? `Ranger dans… (${p.folder}${p.kind ? ' › ' + KINDS[p.kind].label : ''})` : 'Ranger dans…', icon: 'folder', run: () => moveToFolder(p) },
@@ -248,9 +249,18 @@ function cardMenu(p) {
       p.title = v; p.updatedAt = Date.now(); await store.putProject(p);
       toast(`Renommé en « ${v} ».`); refreshView();
     } },
-    { label: 'Mettre à la corbeille', icon: 'trash', danger: true, run: async () => {
-      await store.trashProject(p);
-      toast(`« ${p.title || 'Sans titre'} » est dans la corbeille (30 jours).`, { action: { label: 'Annuler', run: async () => { await store.restoreProject(p); refreshView(); } } });
+    { label: 'Supprimer…', icon: 'trash', danger: true, run: async () => {
+      const how = await modal('Supprimer ce script ?', h('div', {}, h('p', {}, h('b', {}, p.title || 'Sans titre')),
+        h('p.small.muted', {}, `Corbeille : il reste ${TRASH_DAYS} jours, vous pouvez le récupérer. Définitivement : il est effacé tout de suite, impossible de le récupérer.`)),
+        [{ label: 'Annuler', value: null }, { label: 'Supprimer définitivement', value: 'kill', danger: true }, { label: 'Mettre à la corbeille', value: 'trash', primary: true }]);
+      if (how === 'trash') {
+        await store.trashProject(p);
+        toast(`« ${p.title || 'Sans titre'} » est dans la corbeille (${TRASH_DAYS} jours).`, { action: { label: 'Annuler', run: async () => { await restoreScript(p); refreshView(); } } });
+      } else if (how === 'kill') {
+        if (!(await confirmBox('Effacer pour de bon ?', `« ${p.title || 'Sans titre'} » sera effacé de cet appareil. Impossible de le récupérer ensuite.`, 'Effacer définitivement', true))) return;
+        await store.deleteProject(p);
+        toast(`« ${p.title || 'Sans titre'} » est effacé définitivement.`);
+      } else return;
       refreshView();
     } },
   ]);
@@ -280,10 +290,9 @@ async function duplicateProject(p) {
   for (const [a, b] of recs) { const au = await store.getAudio(a); if (au?.blob) await store.putAudio(b, au.blob, au.name); }
   // numéro fixe : l'original est n°1, chaque copie prend le numéro suivant de la famille (jamais réattribué)
   const fam = p.family || p.id;
-  const all = [...await store.listProjects(), ...await store.listTrash()].filter(x => (x.family || x.id) === fam);
+  const all = (await store.listProjects()).filter(x => (x.family || x.id) === fam);   // seulement les scripts encore là (pas la corbeille)
   if (!p.no) { p.no = 1; p.family = fam; await store.putProject(p); }
-  const no = Math.max(1, ...all.map(x => Math.max(x.no || 1, x.familyMax || 1))) + 1;
-  p.familyMax = no; await store.putProject(p);
+  const no = Math.max(1, ...all.map(x => x.no || 1)) + 1;
   Object.assign(c, { id: uid('p_'), title: v, createdAt: Date.now(), updatedAt: Date.now(), duplicatedFrom: p.id, family: fam, no, srcAt: p.updatedAt });
   delete c.familyMax; delete c.pdfName;
   delete c.pinned; delete c.pasteWork; delete c.fromDraft; delete c.trashedAt;
@@ -337,6 +346,24 @@ async function setKind(p, k) {
   const K = KINDS[k];
   toast(p.kind ? `« ${p.title} » classé en ${K.label.toLowerCase()}${p.folder ? ` (dans « ${p.folder} » › ${K.short})` : ' — rangez-le dans un dossier pour le voir dans son sous-dossier'}.` : `« ${p.title} » n'est plus en ${K.label.toLowerCase()}.`, { ms: 4500 });
   refreshView();
+}
+
+const familyOf = async (p) => (await store.listProjects()).filter(x => x.id !== p.id && (x.family || x.id) === (p.family || p.id));
+async function changeNo(p) {
+  const used = new Set((await familyOf(p)).map(x => x.no || 1));
+  const v = await askName('Changer le numéro', String(p.no), 'Changer', `Numéros déjà pris dans cette famille : ${[...used].sort((a, b) => a - b).join(', ') || 'aucun'}.`);
+  if (v == null || v === '') return;
+  const n = parseInt(v, 10);
+  if (!(n >= 1 && n <= 999) || String(n) !== v.trim()) return toast('Donnez un nombre entier, par exemple 3.');
+  if (used.has(n)) return toast(`Le n°${n} est déjà pris par un autre script de la famille.`);
+  p.no = n; await store.putProject(p); toast(`« ${p.title} » est maintenant n°${n}.`); refreshView();
+}
+// restaurer depuis la corbeille : si son numéro a été repris entre-temps, il prend le suivant libre
+async function restoreScript(p) {
+  await store.restoreProject(p);
+  if (!p.no) return;
+  const fam = await familyOf(p);
+  if (fam.some(x => (x.no || 1) === p.no)) { p.no = Math.max(1, ...fam.map(x => x.no || 1)) + 1; await store.putProject(p); toast(`« ${p.title} » est revenu, avec le n°${p.no} (son ancien numéro était repris).`); }
 }
 
 async function moveToFolder(p) {

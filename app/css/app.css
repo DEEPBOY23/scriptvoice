@@ -1000,3 +1000,5 @@ a.sub-head:hover { background: var(--surface2); }
 .mv-bar .btn { flex: none; }
 .mv-bar { width: min(520px, calc(100vw - 24px)); justify-content: space-between; bottom: calc(84px + env(safe-area-inset-bottom)); }
 .mv-bar .btn { background: var(--bg); color: var(--ink); border-color: transparent; }
+.modal-actions { flex-wrap: wrap; }
+@media (max-width: 520px) { .modal-actions .btn { flex: 1 1 auto; } }

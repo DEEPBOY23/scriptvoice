@@ -413,6 +413,24 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
     if (!e || e.type === type) { if (e) focus(id); return; }
     const t = ta(id);
     const raw = t ? t.value : fieldValue(e);
+    // « Cam » dans une réplique : la réplique est gardée (avant, elle devenait la ligne caméra et disparaissait)
+    if (type === 'cam' && ['dialogue', 'paren'].includes(e.type)) {
+      const els = p.elements, i = els.indexOf(e);
+      if (raw.trim()) {
+        const c = el('cam', '');
+        let at = unitRange(els, i)[1] + 1; while (els[at]?.type === 'cam') at++;   // après les lignes caméra déjà là
+        els.splice(at, 0, c);
+        change({ structural: true }); render(); focus(c.id); onFocusType?.('cam');
+        toast('Ligne caméra ajoutée sous la réplique (la réplique est gardée).');
+        return;
+      }
+      // réplique vide : elle devient la ligne caméra, et le prénom resté sans réplique est retiré
+      const [s0, e0] = unitRange(els, i);
+      e.type = 'cam'; e.text = '';
+      if (els[s0].type === 'character' && !els.slice(s0 + 1, e0 + 1).some(x => x !== e && (x.text || '').trim())) els.splice(s0, i - s0);
+      change({ structural: true }); render(); focus(id); onFocusType?.('cam');
+      return;
+    }
     if (type === 'character') {
       const c = findCharacterByName(p, raw.trim());
       e.charId = c?.id || null; e.text = c ? '' : raw.trim(); e.ext = '';
@@ -724,7 +742,7 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
       { label: 'Copier le texte', icon: 'file', run: async () => { try { await navigator.clipboard.writeText(e.text || ''); toast('Texte copié.'); } catch { toast('Copie impossible ici.', { kind: 'err' }); } } },
       { label: orig.shot ? `Numéro de plan [${orig.shot}]…` : 'Numéro de plan…', icon: 'hash', run: () => editShot(orig) },
       orig.type === 'action' && orig.cat === 'action' ? { label: 'À qui est cette action ?', icon: 'users', run: () => pickActor(orig) } : null,
-      orig.type !== 'cam' && ['action', 'dialogue'].includes(orig.type) && !orig.cat ? { label: 'En faire une ligne Cam', icon: 'video', run: () => { setType(orig.id, 'cam'); } } : null,
+      orig.type === 'action' && !orig.cat ? { label: 'En faire une ligne Cam', icon: 'video', run: () => { setType(orig.id, 'cam'); } } : null,
       ['dialogue', 'action'].includes(e.type) ? { label: 'Plus d\'options…', icon: 'dots', run: () => openSheet(e.id) } : null,
       { label: 'Supprimer ' + kind, icon: 'trash', danger: true, run: () => { if (deleteBlock(P(), e.id)) after(({ dialogue: 'Réplique supprimée', action: 'Action supprimée', transition: 'Transition supprimée' }[e.type] || 'Ligne supprimée') + '. Annulable avec la flèche ↶.'); } },
     ]);
@@ -773,7 +791,7 @@ export function createEditor({ getProject, change, onFlag, onFocusType, onPasteS
 
   return {
     el: root, render, focus, splitHere, selectMode, get selecting() { return selecting; },
-    openSheet() { const t = document.activeElement; const id = t?.closest?.('.script') === root ? t.closest('.row')?.dataset.id : focusedId; const e = P().elements.find(x => x.id === id); if (!e) return toast('Touchez d\'abord une réplique.'); if (e.type === 'character') { const nx = P().elements[P().elements.indexOf(e) + 1]; if (nx) return openSheet(nx.type === 'paren' ? P().elements[P().elements.indexOf(e) + 2]?.id : nx.id); } if (!['dialogue', 'action'].includes(e.type)) return toast('Touchez une réplique ou une action.'); openSheet(e.id); }, setType: (t) => focusedId ? setType(focusedId, t) : newAfter(null, t), insertParen, addScene, newAfter,
+    openSheet() { const t = document.activeElement; const id = t?.closest?.('.script') === root ? t.closest('.row')?.dataset.id : focusedId; const e = P().elements.find(x => x.id === id); if (!e) return toast('Touchez d\'abord une réplique.'); if (e.type === 'character') { const nx = P().elements[P().elements.indexOf(e) + 1]; if (nx) return openSheet(nx.type === 'paren' ? P().elements[P().elements.indexOf(e) + 2]?.id : nx.id); } if (!['dialogue', 'action'].includes(e.type)) return toast('Touchez une réplique ou une action.'); openSheet(e.id); }, setType: (t) => { const a = document.activeElement; const id = (a?.closest?.('.script') === root && a.closest('.row')?.dataset.id) || focusedId; return id ? setType(id, t) : newAfter(null, t); }, insertParen, addScene, newAfter,
     get focusedId() { return focusedId; },
     commitActive() { const t = document.activeElement; if (t?.closest?.('.script') === root) { const e = P().elements.find(x => x.id === focusedId); if (e) commitField(e, t); } },
     autosizeAll() { root.querySelectorAll('textarea').forEach(autosize); },
